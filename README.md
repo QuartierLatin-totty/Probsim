@@ -60,3 +60,5 @@ also reports a Wilson 95% interval for P(Y=1), which stays inside [0, 1] for rar
     backend:   61 tests (unittest/pytest) - statistics checked against exact formulas and SciPy
     frontend:  not run in a browser; components were bundled with esbuild and server-rendered
                against real API responses (62 checks) using a stub for Recharts.
+
+Verified environments (OS / Python / NumPy / Flask / SciPy / Node / npm / Vite): see `docs/environment.md`.
