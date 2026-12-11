@@ -1,0 +1,62 @@
+# probsim
+
+Browser-based probability simulation: **Generator → sample path → Statistic → Y → repeated trials → empirical distribution of Y**.
+
+    backend/    Flask + NumPy engine, plugin system, tests   (Python >= 3.10)
+    frontend/   React + Recharts, generated from the backend catalog
+
+## Run
+
+    cd backend
+    pip install -e ".[dev]"
+    PYTHONPATH=src python -m unittest discover -s tests -v     # or: pytest
+    FLASK_APP=probsim.web:create_app flask run --port 5000      # dev
+    gunicorn -w 4 'wsgi:app'                                    # prod
+
+    cd ../frontend && npm install && npm run dev
+
+## Layers (dependencies point downward only)
+
+    web/       Flask: parse JSON, call service, map errors             (knows HTTP)
+    service/   admission limits, seeds, caching, JSON payloads         (knows requests)
+    builtin/   built-in generators, statistics, distributions, theory  (plugins)
+    core/      Generator / Statistic / Experiment / results contracts  (pure NumPy)
+
+`core` imports nothing from the layers above it, so the engine runs unchanged in a notebook or a job worker.
+
+## Writing a plugin (no core changes)
+
+    from dataclasses import dataclass
+    from probsim.core import Statistic, PathBatch, Params, param
+    from probsim.registries import statistics
+
+    @statistics.register
+    class Median(Statistic):
+        id, display_name, description = "median", "Median", "Middle value of the path."
+        def compute(self, batch: PathBatch):
+            return np.median(batch.values, axis=1)
+
+Package it with entry points (see `backend/examples/probsim_extras/pyproject.toml`) and it appears
+in the catalog and UI after `pip install`.
+
+Rules for plugins: generators use only the `rng` they are given; statistics are row-wise
+(`Y[i]` depends only on path `i`); parameters are a frozen `Params` dataclass, from which the UI form is generated.
+
+## Built-in plugins
+
+| kind | ids |
+|---|---|
+| generators | `iid`, `without_replacement`, `markov` |
+| distributions | `normal`, `exponential`, `uniform`, `poisson`, `bernoulli`, `finite_discrete`, `cauchy` |
+| statistics | `sum`, `mean`, `variance`, `std`, `median`, `minimum`, `maximum`, `range`, `first_value`, `last_value`, `count_of`, `ci_covers_mean` |
+
+Teaching highlights: `ci_covers_mean` with `sigma` left empty shows the z-interval under-covering for small n
+(the average of Y *is* the coverage probability); `cauchy` + `mean` shows the law of large numbers failing;
+`without_replacement` + `mean` shows the finite-population correction. When every Y is 0 or 1 the summary
+also reports a Wilson 95% interval for P(Y=1), which stays inside [0, 1] for rare events.
+
+## Tests
+
+    backend:   61 tests (unittest/pytest) - statistics checked against exact formulas and SciPy
+    frontend:  not run in a browser; components were bundled with esbuild and server-rendered
+               against real API responses (62 checks) using a stub for Recharts.

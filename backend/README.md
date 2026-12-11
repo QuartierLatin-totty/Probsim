@@ -1,0 +1,74 @@
+# probsim backend
+
+Flask + NumPy engine for Monte Carlo probability simulations, built around:
+
+    Generator -> sample path (X1..Xn) -> Statistic f -> Y = f(path) -> repeated trials -> empirical distribution of Y
+
+## Setup
+
+    pip install -e ".[dev]"             # numpy, flask, pytest, scipy (scipy is only a test oracle)
+
+## Run the tests
+
+    PYTHONPATH=src:examples python -m unittest discover -s tests -v
+    # or, equivalently:
+    pytest
+
+## Run the server
+
+    FLASK_APP=probsim.web:create_app FLASK_ENV=development flask run --port 5000   # dev
+    gunicorn -w 4 'wsgi:app'                                                        # prod (from backend/, src/ on PYTHONPATH)
+
+## Layers (dependencies point downward only)
+
+    web/       Flask: parse JSON, call service, map errors             (knows HTTP)
+    service/   admission limits, seeds, caching, JSON payloads         (knows requests)
+    builtin/   built-in generators, statistics, distributions, theory  (plugins)
+    core/      Generator / Statistic / Experiment / results contracts  (pure NumPy, no I/O)
+
+`core` has no dependency on anything above it, so `Experiment` runs unchanged in a notebook,
+a test, or a background worker — not just behind Flask.
+
+## Writing a plugin (no core changes)
+
+```python
+from dataclasses import dataclass
+import numpy as np
+from probsim.core import Statistic, PathBatch, Params, param
+from probsim.registries import statistics
+
+@statistics.register
+class Median(Statistic):
+    id, display_name, description = "median", "Median", "Middle value of the path."
+
+    def compute(self, batch: PathBatch) -> np.ndarray:
+        return np.median(batch.values, axis=1)
+```
+
+Rules plugins must follow:
+
+* a **Generator** draws randomness only from the `rng` it is given (never global state), and
+  `sample(n, trials, rng)` returns all `trials` paths in one batched call;
+* a **Statistic** is row-wise: `Y[i]` may depend only on path `i`, since the engine processes
+  trials in chunks and may recompute a single row later (`Experiment.trial`);
+* parameters are declared as a frozen `Params` dataclass (see `core/params.py`); the JSON Schema
+  used by the frontend's auto-generated form is derived from it automatically.
+
+To ship a plugin as an installable package rather than editing `probsim.builtin`, declare entry
+points — see `examples/probsim_extras/pyproject.toml`:
+
+```toml
+[project.entry-points."probsim.generators"]
+random_walk = "probsim_extras:RandomWalk"
+```
+
+After `pip install`, `load_all_plugins()` discovers it automatically and it appears in
+`GET /api/v1/catalog` — and therefore in the UI — with no other code changes.
+
+## Optional: closed-form theory
+
+A `(generator_id, statistic_id)` pair can register an exact or approximate law in
+`builtin/theory.py` via `@theory.rule(...)`. This is the one place a generator and a statistic
+are allowed to know about each other; neither plugin itself does. If no rule matches, the API
+simply omits `theory` from the response and the UI shows the Monte Carlo estimate with its
+uncertainty — the honest answer when no closed form is registered.

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "probsim"
+version = "1.0.0"
+description = "Plugin-based Monte Carlo engine for teaching probability"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "flask>=3.0"]
+
+[project.optional-dependencies]
+dev = ["pytest", "scipy"]       # scipy is only an oracle for tests
+prod = ["gunicorn"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "examples"]
+testpaths = ["tests"]

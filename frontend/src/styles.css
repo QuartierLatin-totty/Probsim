@@ -1,0 +1,78 @@
+:root {
+  --ink: #16202e;
+  --muted: #5b6676;
+  --paper: #f4f6f9;
+  --panel: #ffffff;
+  --rule: #dfe4ec;
+  --sim: #2a6f97;      /* empirical / simulated */
+  --theory: #c2410c;   /* theoretical */
+  --ok: #276749;
+  --warn: #b42318;
+  --radius: 6px;
+  font-family: "Public Sans", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+* { box-sizing: border-box; }
+body { margin: 0; line-height: 1.5; }
+h1, h2, h3 { font-family: "Newsreader", Georgia, serif; font-weight: 600; margin: 0; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.15rem; margin-bottom: 0.5rem; }
+h3 { font-size: 1rem; }
+
+.shell { max-width: 1240px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+
+/* The pipeline ribbon is the one memorable element: the architecture, with your choices filled in. */
+.pipeline { display: flex; flex-wrap: wrap; gap: 0; list-style: none; padding: 0; margin: 1rem 0 1.5rem; }
+.pipeline li { flex: 1 1 180px; padding: 0.6rem 1rem; background: var(--ink); color: #fff;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%, 14px 50%); margin-left: -8px; }
+.pipeline li:first-child { margin-left: 0; clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%); }
+.pipeline li:nth-child(even) { background: #2b3a52; }
+.pipeline small { display: block; opacity: 0.7; font-size: 0.75rem; }
+.pipeline b { font-weight: 500; }
+
+.layout { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 1.5rem; align-items: start; }
+@media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+
+.config section, .results > *, .summary { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 1rem; }
+.config section { margin-bottom: 1rem; }
+.results { display: grid; gap: 1rem; }
+.results > * { margin: 0; }
+
+.params { display: grid; gap: 0.75rem; }
+.field { display: grid; gap: 0.2rem; }
+.field.inline { grid-template-columns: auto 1fr; align-items: center; column-gap: 0.5rem; }
+.field.nested { padding-left: 0.75rem; border-left: 3px solid var(--rule); }
+label { font-size: 0.85rem; font-weight: 500; text-transform: none; }
+input, select, textarea { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid #b9c1cf; border-radius: 4px; background: #fff; width: 100%; }
+textarea { resize: vertical; font-size: 0.85rem; }
+textarea[aria-invalid="true"] { border-color: var(--warn); }
+input[type="checkbox"] { width: auto; }
+:focus-visible { outline: 3px solid #7fb2d4; outline-offset: 1px; }
+.plugin { display: grid; gap: 0.5rem; }
+
+.hint { color: var(--muted); font-size: 0.8rem; margin: 0; }
+.error, .error-text { color: var(--warn); }
+.error { background: #fef3f2; border: 1px solid #fecdca; border-radius: 4px; padding: 0.5rem 0.75rem; margin: 0.75rem 0; font-size: 0.85rem; }
+.error p { margin: 0; } .error ul { margin: 0.25rem 0 0; padding-left: 1.1rem; }
+.empty { color: var(--muted); }
+
+button.run { margin-top: 0.75rem; width: 100%; padding: 0.65rem; font: inherit; font-weight: 600; color: #fff; background: var(--sim); border: 0; border-radius: var(--radius); cursor: pointer; }
+button.run:disabled { background: #9aa8b8; cursor: not-allowed; }
+
+.summary dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.75rem 1.5rem; margin: 0; }
+.summary dt { font-size: 0.8rem; color: var(--muted); }
+.summary dd { margin: 0; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.summary dd small { font-size: 0.8rem; color: var(--muted); }
+.summary .theory { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.summary .theory h3 { color: var(--theory); }
+.ok { color: var(--ok); } .warn { color: var(--warn); }
+.meta { margin-top: 0.75rem; }
+
+.chart { margin: 0; }
+.chart figcaption { font-family: "Newsreader", Georgia, serif; font-weight: 600; margin-bottom: 0.5rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.segmented { display: inline-flex; border: 1px solid #b9c1cf; border-radius: 4px; overflow: hidden; font-family: "Public Sans", sans-serif; font-weight: 400; }
+.segmented button { border: 0; background: #fff; padding: 0.25rem 0.6rem; font: inherit; font-size: 0.8rem; cursor: pointer; }
+.segmented button[aria-checked="true"] { background: var(--ink); color: #fff; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

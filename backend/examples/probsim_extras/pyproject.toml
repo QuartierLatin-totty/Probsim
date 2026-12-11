@@ -1,0 +1,10 @@
+[project]
+name = "probsim-extras"
+version = "0.1.0"
+dependencies = ["probsim"]
+
+[project.entry-points."probsim.generators"]
+random_walk = "probsim_extras:RandomWalk"
+
+[project.entry-points."probsim.statistics"]
+mean_abs_deviation = "probsim_extras:MeanAbsDeviation"
