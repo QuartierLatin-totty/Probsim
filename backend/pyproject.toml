@@ -10,7 +10,7 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.26", "flask>=3.0"]
 
 [project.optional-dependencies]
-dev = ["pytest", "scipy"]       # scipy is only an oracle for tests
+dev = ["pytest", "scipy", "coverage"]   # scipy is only an oracle for tests
 prod = ["gunicorn"]
 
 [tool.setuptools.packages.find]
