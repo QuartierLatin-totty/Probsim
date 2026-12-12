@@ -24,6 +24,7 @@ from ..core.experiment import DEFAULT_CHUNK_ELEMENTS, Experiment
 from ..core.params import ComponentRef
 from ..core.plugin import Registry
 from ..core.results import ContinuousHistogram, ExperimentResult, TrialResult
+from ..core.rng_layout import RNG_LAYOUT, SUPPORTED_RNG_LAYOUTS
 from ..core.theory import TheoreticalLaw, TheoryRegistry
 
 MAX_SEED = 2**53 - 1  # largest integer JavaScript can represent exactly
@@ -38,7 +39,8 @@ class Limits:
     max_path_length: int = 1_000_000
     max_work: int = 200_000_000  # generator.work_per_trial(n) * trials
     max_examples: int = 20
-    chunk_elements: int = DEFAULT_CHUNK_ELEMENTS
+    chunk_elements: int = DEFAULT_CHUNK_ELEMENTS  # scheduling granularity only; never changes results
+    workers: int = 1  # worker processes per experiment; never changes results
     cache_entries: int = 64
 
     def to_dict(self) -> dict[str, int]:
@@ -55,12 +57,14 @@ class ExperimentRequest:
     seed: int | None = None
     examples: int = 5
     index: int | None = None  # only for trace requests
+    #: RNG layout the result must be computed under; None = the server's current layout.
+    rng_layout: str | None = None
 
     @classmethod
     def from_json(cls, raw: Any, *, require_seed: bool = False, allow_index: bool = False) -> "ExperimentRequest":
         if not isinstance(raw, Mapping):
             raise MalformedRequestError("request body must be a JSON object")
-        allowed = {"generator", "statistic", "n", "trials", "seed", "examples"} | ({"index"} if allow_index else set())
+        allowed = {"generator", "statistic", "n", "trials", "seed", "examples", "rng_layout"} | ({"index"} if allow_index else set())
         errors = [{"loc": [k], "message": "unknown field"} for k in sorted(set(raw) - allowed)]
 
         def integer(name: str, default: Any, lo: int, hi: int | None = None) -> Any:
@@ -89,15 +93,20 @@ class ExperimentRequest:
         index = integer("index", None, 0) if allow_index else None
         if allow_index and index is None and not any(e["loc"] == ["index"] for e in errors):
             errors.append({"loc": ["index"], "message": "required"})
+        rng_layout = raw.get("rng_layout")
+        if rng_layout is not None and rng_layout not in SUPPORTED_RNG_LAYOUTS:
+            errors.append({"loc": ["rng_layout"], "message": f"unsupported; supported: {list(SUPPORTED_RNG_LAYOUTS)}"})
+            rng_layout = None
         if errors:
             raise ParameterError("Invalid request", errors)
-        return cls(refs["generator"], refs["statistic"], n, trials, seed, examples, index)
+        return cls(refs["generator"], refs["statistic"], n, trials, seed, examples, index, rng_layout)
 
     def canonical(self, seed: int) -> str:
         """Stable string identifying the computation: same string => same result."""
         return json.dumps(
             {"g": self.generator.to_dict(), "s": self.statistic.to_dict(), "n": self.n,
-             "t": self.trials, "seed": seed, "ex": self.examples, "v": __version__},
+             "t": self.trials, "seed": seed, "ex": self.examples, "v": __version__,
+             "rng": self.rng_layout or RNG_LAYOUT},
             sort_keys=True, separators=(",", ":"),
         )
 
@@ -203,7 +212,8 @@ class ExperimentService:
                 f"this experiment needs about {work:,} element operations; the limit is {lim.max_work:,}. "
                 "Reduce n or trials."
             )
-        return Experiment(generator, statistic, req.n, req.trials, seed, chunk_elements=lim.chunk_elements)
+        return Experiment(generator, statistic, req.n, req.trials, seed, chunk_elements=lim.chunk_elements,
+                          workers=lim.workers, rng_layout=req.rng_layout or RNG_LAYOUT)
 
     def validate(self, req: ExperimentRequest) -> dict[str, Any]:
         exp = self.build(req, 0)
@@ -229,7 +239,8 @@ class ExperimentService:
         space = exp.generator.path_space()
         payload = to_jsonable({
             "spec": {"generator": req.generator.to_dict(), "statistic": req.statistic.to_dict(),
-                     "n": req.n, "trials": req.trials, "seed": seed, "examples": examples},
+                     "n": req.n, "trials": req.trials, "seed": seed, "examples": examples,
+                     "rng_layout": res.rng_layout},
             "path_space": space.to_dict(),
             "output": {"kind": res.output_kind},
             "summary": {
@@ -244,6 +255,7 @@ class ExperimentService:
             "theory": _theory_payload(law, res),
             "meta": {
                 "engine_version": __version__, "chunk_size": res.chunk_size,
+                "rng_layout": res.rng_layout, "block_trials": res.block_trials, "block_elements": res.block_elements,
                 "elapsed_seconds": round(res.elapsed_seconds, 4),
                 "generator_version": exp.generator.version, "statistic_version": exp.statistic.version,
             },
@@ -256,4 +268,7 @@ class ExperimentService:
         assert req.seed is not None and req.index is not None
         exp = self.build(req, req.seed)
         t = exp.trial(req.index)
-        return to_jsonable({"path_space": exp.generator.path_space().to_dict(), "trial": _trial_payload(t)})
+        return to_jsonable({
+            "path_space": exp.generator.path_space().to_dict(), "trial": _trial_payload(t),
+            "meta": {"rng_layout": exp.rng_layout, "block_trials": exp.block_trials},
+        })

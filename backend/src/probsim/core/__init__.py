@@ -14,6 +14,7 @@ from .experiment import Experiment
 from .generator import Generator
 from .params import ComponentRef, NoParams, Params, param
 from .plugin import Plugin, Preset, Registry
+from .rng_layout import BLOCK_ELEMENTS, RNG_LAYOUT, SUPPORTED_RNG_LAYOUTS, check_prefix_stability
 from .results import ExperimentResult, RunningMoments, TrialResult, YSummary
 from .statistic import Statistic
 from .theory import TheoreticalLaw, TheoryRegistry

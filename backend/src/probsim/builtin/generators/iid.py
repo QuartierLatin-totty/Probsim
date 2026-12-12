@@ -51,6 +51,13 @@ class IIDGenerator(Generator):
             raise exc.with_prefix("distribution", "params") from exc
         self._space = PathSpace(self.distribution.kind)
 
+    # RNG layout contract (core/rng_layout.py). Rows are drawn one after another from a single
+    # distribution call, so drawing fewer rows is a prefix of drawing more; guarded by a test.
+    rng_prefix_stable = True
+
+    def elements_per_trial(self, n: int) -> int:
+        return n  # frozen: part of the RNG layout, do not change without a new layout / version
+
     def path_space(self) -> PathSpace:
         return self._space
 

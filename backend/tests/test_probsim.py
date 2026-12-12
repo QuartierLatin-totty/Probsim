@@ -462,21 +462,24 @@ class TheoryVsSimulationTests(unittest.TestCase):
 class ExperimentTests(unittest.TestCase):
     def test_same_spec_same_result_and_trial_reproduction(self):
         g, s = iid("normal"), stat("mean")
-        e = Experiment(g, s, 20, 5000, 42, chunk_elements=20 * 700)  # forces several chunks
-        self.assertGreater(len(list(e._chunks())), 3)
+        # n=1000 -> logical blocks of 2,000 trials; chunk_elements=1 puts every block in its own chunk
+        e = Experiment(g, s, 1000, 5000, 42, chunk_elements=1)
+        self.assertEqual(len(list(e._chunks())), 3)
         r1, r2 = e.run(n_examples=3), e.run(n_examples=3)
         np.testing.assert_array_equal(r1.y, r2.y)
-        for idx in (0, 699, 700, 4999):  # around chunk boundaries
+        for idx in (0, 1999, 2000, 4999):  # around logical block boundaries
             t = e.trial(idx)
-            self.assertAlmostEqual(t.y, r1.y[idx], places=12)
+            self.assertEqual(t.y, r1.y[idx])  # exact: trace regenerates the very same trial
             self.assertAlmostEqual(float(t.path.mean()), t.y, places=12)
         self.assertEqual([t.index for t in r1.examples], [0, 1, 2])
         with self.assertRaises(ParameterError):
             e.trial(5000)
 
-    def test_chunking_does_not_change_distribution(self):
+    def test_chunking_does_not_change_results(self):
+        # Bit-level guarantees are tested in test_reproducibility.py; this keeps the statistical sanity check.
         g, s = iid("normal"), stat("mean")
         y = Experiment(g, s, 10, 60_000, 1, chunk_elements=10 * 1000).run().y
+        np.testing.assert_array_equal(y, Experiment(g, s, 10, 60_000, 1).run().y)
         assert_within(self, y.mean(), 0.0, math.sqrt(0.1 / y.size))
 
     def test_different_seeds_differ(self):

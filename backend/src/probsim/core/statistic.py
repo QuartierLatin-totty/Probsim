@@ -42,6 +42,10 @@ class Statistic(Plugin, ABC):
 
         Contract: **row-wise**. Y[i] may depend only on ``batch.values[i]`` -- never on
         other trials -- because the engine chunks trials and re-computes single rows.
+        It must also be **bit-for-bit independent of how many rows the batch has**: computing
+        a block at once, a sub-range, or a single row (``Experiment.trial``) must give the
+        identical float. Use per-row reductions (``axis=1``); do not normalise across rows or
+        use algorithms whose rounding depends on the batch shape.
         """
 
     def running(self, batch: PathBatch) -> np.ndarray:

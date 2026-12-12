@@ -36,7 +36,11 @@ def wilson_interval(successes: int, trials: int, z: float = Z95) -> tuple[float,
     return lo, hi
 
 
-def summarize(y: np.ndarray, moments: RunningMoments) -> YSummary:
+def summarize(y: np.ndarray, moments: RunningMoments | None = None) -> YSummary:
+    """Describe ``y``. Moments default to a direct two-pass computation over ``y`` itself, which is
+    independent of how the trials were chunked (merging per-chunk moments is not: rounding differs)."""
+    if moments is None:
+        moments = RunningMoments.from_array(y)
     var = moments.variance(ddof=1)
     std = math.sqrt(var) if math.isfinite(var) else math.nan
     mcse = math.sqrt(var / moments.count) if math.isfinite(var) else math.nan
