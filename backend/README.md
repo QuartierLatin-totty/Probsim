@@ -48,9 +48,18 @@ class Median(Statistic):
 Rules plugins must follow:
 
 * a **Generator** draws randomness only from the `rng` it is given (never global state), and
-  `sample(n, trials, rng)` returns all `trials` paths in one batched call;
+  `sample(n, trials, rng)` returns all `trials` paths in one batched call. Its result must depend only
+  on `(n, trials, rng state)` and its parameters. A new generator needs nothing else: the defaults are
+  the safe ones (see below and `docs/reproducibility.md`);
 * a **Statistic** is row-wise: `Y[i]` may depend only on path `i`, since the engine processes
-  trials in chunks and may recompute a single row later (`Experiment.trial`);
+  trials in blocks and may recompute a single row later (`Experiment.trial`). It must also be
+  bit-for-bit independent of how many rows are computed together (use per-row `axis=1` reductions);
+* optional, for generators that know more about their sampling (**RNG layout**, `docs/reproducibility.md`):
+  `rng_prefix_stable = True` if `sample(n, k, rng)` is the first `k` rows of `sample(n, B, rng)`
+  (assert it with `probsim.core.check_prefix_stability` first; the default `False` is always correct,
+  it only costs extra sampling for partial blocks), and `elements_per_trial(n)` (defaults to
+  `work_per_trial(n)`) which fixes the logical block size. Changing `elements_per_trial` of an existing
+  generator changes its results, so bump its `version`;
 * parameters are declared as a frozen `Params` dataclass (see `core/params.py`); the JSON Schema
   used by the frontend's auto-generated form is derived from it automatically.
 

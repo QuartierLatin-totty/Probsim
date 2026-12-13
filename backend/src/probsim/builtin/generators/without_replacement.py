@@ -94,6 +94,14 @@ class WithoutReplacementGenerator(Generator):
                 [{"loc": ["n"], "message": f"must be <= {self.population_size}"}],
             )
 
+    # RNG layout contract (core/rng_layout.py). ``rng.permuted(axis=1)`` shuffles row after row, so
+    # drawing fewer rows is a prefix of drawing more. This relies on NumPy's implementation and is
+    # guarded by a test (``check_prefix_stability``); the guarantee is scoped to one NumPy version.
+    rng_prefix_stable = True
+
+    def elements_per_trial(self, n: int) -> int:
+        return self.population_size + n  # frozen: part of the RNG layout (one shuffled index row per trial)
+
     def work_per_trial(self, n: int) -> int:
         return self.population_size + n  # one shuffled index row of length N per trial
 

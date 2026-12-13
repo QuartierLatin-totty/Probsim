@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .rng_layout import BLOCK_ELEMENTS, RNG_LAYOUT
 from .types import ValueKind
 
 
@@ -125,5 +126,8 @@ class ExperimentResult:
     convergence: ConvergenceCurve
     examples: tuple[TrialResult, ...]
     output_kind: ValueKind
-    chunk_size: int
+    chunk_size: int  # trials per processing chunk; scheduling only, never affects results
     elapsed_seconds: float
+    rng_layout: str = RNG_LAYOUT  # which random-number layout produced y (part of the result's identity)
+    block_trials: int = 0  # trials per logical block under that layout
+    block_elements: int = BLOCK_ELEMENTS

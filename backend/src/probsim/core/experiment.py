@@ -4,26 +4,36 @@ Pipeline for every trial::
 
     Generator -> path (X_1..X_n) -> Statistic f -> Y = f(path)
 
-Execution is *chunked and deterministic*: trials are processed in blocks, and block ``c``
-draws from its own RNG stream ``SeedSequence(seed, spawn_key=(c,))``. Consequences:
+Execution is *block-structured and deterministic* (RNG layout ``pcg64-block-v2``, see
+``core/rng_layout.py``). Trials are grouped into **logical blocks** whose size depends only on
+``n`` and the generator; trial ``i`` is row ``i % B`` of block ``i // B`` and every block draws
+from its own stream ``SeedSequence(seed, spawn_key=(block,))``. Execution is organised in
+**chunks**, groups of whole blocks that are the unit of scheduling, progress and parallelism.
+Chunking never influences a result. Consequences:
 
-* memory is O(trials + chunk_size * n), never O(trials * n);
-* the same spec always yields bit-identical results;
-* any single trial can be regenerated later (``Experiment.trial``) without storing paths;
-* chunks are independent, so they can be farmed out to worker processes and merged.
+* the same (spec, seed, rng layout, NumPy version) gives bit-identical results for any
+  ``chunk_elements``, any number of ``workers``, any execution order and any partition of the
+  trial range into sub-runs (``run_range``);
+* any single trial can be regenerated (``trial``) without storing paths;
+* a run with more trials starts with exactly the results of a run with fewer trials;
+* memory is O(trials + chunk), never O(trials * n).
 """
 from __future__ import annotations
 
+import multiprocessing
 import time
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from itertools import repeat
 from typing import Iterator
 
 import numpy as np
 
+from . import rng_layout as layout
 from .analysis import build_histogram, running_mean_curve, summarize
 from .errors import ComputationError, ParameterError
 from .generator import Generator
-from .results import ExperimentResult, RunningMoments, TrialResult
+from .results import ExperimentResult, TrialResult
 from .statistic import Statistic
 from .types import PathBatch
 
@@ -42,42 +52,83 @@ class Experiment:
     n: int
     trials: int
     seed: int
+    #: Scheduling granularity only (how many blocks go into one chunk). Never changes results.
     chunk_elements: int = DEFAULT_CHUNK_ELEMENTS
+    #: Worker processes for ``run``. 1 = in-process. Never changes results.
+    workers: int = 1
+    #: Which RNG layout to use. Part of the result's identity.
+    rng_layout: str = layout.RNG_LAYOUT
 
     def __post_init__(self) -> None:
         _require_int("n", self.n, 1)
         _require_int("trials", self.trials, 1)
         _require_int("seed", self.seed, 0)
         _require_int("chunk_elements", self.chunk_elements, 1)
+        _require_int("workers", self.workers, 1)
+        layout.check_rng_layout(self.rng_layout)
         # Fail fast, before any sampling: length feasibility and path/statistic compatibility.
         self.generator.check_length(self.n)
         self.statistic.check_length(self.n)
         self.statistic.check_compatible(self.generator.path_space())
 
-    # ------------------------------------------------------------------ chunking
+    # ------------------------------------------------------------------ layout (logical blocks)
+    @property
+    def block_trials(self) -> int:
+        """Trials per logical block. Depends only on ``n`` and the generator (part of the layout)."""
+        return layout.block_trials(self.generator.elements_per_trial(self.n))
+
+    @property
+    def block_elements(self) -> int:
+        """Array elements in one full block (about ``layout.BLOCK_ELEMENTS``; larger only if one trial is)."""
+        return self.block_trials * max(1, int(self.generator.elements_per_trial(self.n)))
+
+    @property
+    def n_blocks(self) -> int:
+        return -(-self.trials // self.block_trials)
+
+    # ------------------------------------------------------------------ chunking (scheduling only)
+    @property
+    def chunk_blocks(self) -> int:
+        return max(1, self.chunk_elements // self.block_elements)
+
     @property
     def chunk_size(self) -> int:
-        per_trial = max(1, self.generator.work_per_trial(self.n))
-        return max(1, min(self.trials, self.chunk_elements // per_trial))
+        """Trials per processing chunk (kept for the API's ``meta``; has no effect on results)."""
+        return min(self.trials, self.chunk_blocks * self.block_trials)
+
+    def _chunk_plan(self) -> Iterator[tuple[int, tuple[tuple[int, int, int], ...]]]:
+        """Yield (first_trial, blocks) where each block is (block_index, first_trial, rows)."""
+        bt, cb = self.block_trials, self.chunk_blocks
+        for first_block in range(0, self.n_blocks, cb):
+            blocks = tuple(
+                (b, b * bt, min(bt, self.trials - b * bt))
+                for b in range(first_block, min(first_block + cb, self.n_blocks))
+            )
+            yield blocks[0][1], blocks
 
     def _chunks(self) -> Iterator[tuple[int, int, int]]:
         """Yield (chunk_index, first_trial_index, size)."""
-        cs = self.chunk_size
-        for c, start in enumerate(range(0, self.trials, cs)):
-            yield c, start, min(cs, self.trials - start)
+        for c, (first, blocks) in enumerate(self._chunk_plan()):
+            yield c, first, sum(rows for _, _, rows in blocks)
 
-    def _rng(self, chunk_index: int) -> np.random.Generator:
-        seq = np.random.SeedSequence(entropy=int(self.seed), spawn_key=(chunk_index,))
-        return np.random.Generator(np.random.PCG64(seq))
+    # ------------------------------------------------------------------ drawing
+    def _block_rng(self, block: int) -> np.random.Generator:
+        return layout.block_rng(self.seed, block)
 
-    def _draw(self, chunk_index: int, size: int) -> PathBatch:
-        batch = self.generator.sample(self.n, size, self._rng(chunk_index))
-        if batch.values.shape != (size, self.n) or batch.space != self.generator.path_space():
+    def _draw(self, block: int, rows: int) -> PathBatch:
+        """The first ``rows`` paths of block ``block`` (trials ``block*B`` ... ``block*B + rows - 1``).
+
+        A prefix-stable generator draws only those rows; any other generator draws the whole
+        block (so the numbers do not depend on how many rows are wanted) and the rows are sliced.
+        """
+        drawn = rows if self.generator.rng_prefix_stable else self.block_trials
+        batch = self.generator.sample(self.n, drawn, self._block_rng(block))
+        if batch.values.shape != (drawn, self.n) or batch.space != self.generator.path_space():
             raise ComputationError(
                 f"generator '{self.generator.id}' returned shape {batch.values.shape} / space {batch.space}, "
-                f"expected ({size}, {self.n}) / {self.generator.path_space()}"
+                f"expected ({drawn}, {self.n}) / {self.generator.path_space()}"
             )
-        return batch
+        return batch if drawn == rows else batch.select(0, rows)
 
     def _apply(self, batch: PathBatch) -> np.ndarray:
         y = np.asarray(self.statistic.compute(batch), dtype=np.float64)
@@ -102,37 +153,80 @@ class Experiment:
 
     # ------------------------------------------------------------------ public API
     def trial(self, index: int) -> TrialResult:
-        """Regenerate trial ``index`` exactly as it occurred in ``run`` (no stored paths needed)."""
+        """Regenerate trial ``index`` exactly as it occurred in ``run`` (no stored paths needed).
+
+        Costs at most one logical block of sampling, independent of server settings.
+        """
         if not 0 <= index < self.trials:
             raise ParameterError(f"trial index must be in [0, {self.trials - 1}]", [{"loc": ["index"], "message": "out of range"}])
-        c, row = divmod(index, self.chunk_size)
-        first = c * self.chunk_size
-        batch = self._draw(c, min(self.chunk_size, self.trials - first))
-        return self._extract(batch, self._apply(batch), row, row + 1, first)[0]
+        block, row = divmod(index, self.block_trials)
+        sub = self._draw(block, row + 1).select(row, row + 1)
+        return self._extract(sub, self._apply(sub), 0, 1, index)[0]
+
+    def run_range(self, start: int, stop: int) -> np.ndarray:
+        """Y for trials ``start <= i < stop``; identical to ``run().y[start:stop]``.
+
+        Lets a long experiment be re-run or checked piecewise without recomputing everything.
+        """
+        if not (isinstance(start, (int, np.integer)) and isinstance(stop, (int, np.integer))) or not 0 <= start < stop <= self.trials:
+            raise ParameterError(
+                f"trial range must satisfy 0 <= start < stop <= {self.trials}",
+                [{"loc": ["range"], "message": "out of range"}],
+            )
+        bt = self.block_trials
+        out = np.empty(stop - start, dtype=np.float64)
+        for block in range(start // bt, (stop - 1) // bt + 1):
+            first = block * bt
+            lo, hi = max(start, first) - first, min(stop, first + bt) - first
+            out[first + lo - start : first + hi - start] = self._apply(self._draw(block, hi).select(lo, hi))
+        return out
 
     def run(self, *, n_examples: int = 5, max_convergence_points: int = 300) -> ExperimentResult:
         started = time.perf_counter()
         y = np.empty(self.trials, dtype=np.float64)
-        moments = RunningMoments()
         examples: list[TrialResult] = []
+        plan = list(self._chunk_plan())
 
-        for c, start, size in self._chunks():
-            batch = self._draw(c, size)
-            y_chunk = self._apply(batch)
-            y[start : start + size] = y_chunk
-            moments = moments.merge(RunningMoments.from_array(y_chunk))
-            if len(examples) < n_examples:
-                take = min(n_examples - len(examples), size)
-                examples.extend(self._extract(batch, y_chunk, 0, take, start))
+        def consume(first: int, y_chunk: np.ndarray, chunk_examples: list[TrialResult]) -> None:
+            y[first : first + y_chunk.size] = y_chunk
+            examples.extend(chunk_examples)
+
+        n_workers = min(self.workers, len(plan))
+        if n_workers <= 1:
+            for first, blocks in plan:
+                consume(first, *_execute_chunk(self, blocks, n_examples))
+        else:
+            # "spawn" is the safe choice inside a threaded server and behaves the same on every OS.
+            with ProcessPoolExecutor(n_workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+                outputs = pool.map(_execute_chunk, repeat(self), (blocks for _, blocks in plan), repeat(n_examples))
+                for (first, _), (y_chunk, chunk_examples) in zip(plan, outputs):
+                    consume(first, y_chunk, chunk_examples)
 
         kind = self.statistic.output_kind(self.generator.path_space())
         return ExperimentResult(
             y=y,
-            summary=summarize(y, moments),
+            summary=summarize(y),  # from the final array in trial order: independent of any chunking
             histogram=build_histogram(y, kind),
             convergence=running_mean_curve(y, max_convergence_points),
-            examples=tuple(examples),
+            examples=tuple(examples[:n_examples]),
             output_kind=kind,
             chunk_size=self.chunk_size,
             elapsed_seconds=time.perf_counter() - started,
+            rng_layout=self.rng_layout,
+            block_trials=self.block_trials,
+            block_elements=layout.BLOCK_ELEMENTS,
         )
+
+
+def _execute_chunk(exp: Experiment, blocks: tuple[tuple[int, int, int], ...], n_examples: int):
+    """Run whole blocks. Module-level so a process pool can call it; pure in (exp, blocks)."""
+    parts: list[np.ndarray] = []
+    examples: list[TrialResult] = []
+    for block, first, rows in blocks:
+        batch = exp._draw(block, rows)
+        y_block = exp._apply(batch)
+        parts.append(y_block)
+        take = min(rows, n_examples - first)
+        if take > 0:
+            examples.extend(exp._extract(batch, y_block, 0, take, first))
+    return np.concatenate(parts), examples

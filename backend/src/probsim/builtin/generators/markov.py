@@ -169,6 +169,14 @@ class MarkovGenerator(Generator):
     def path_space(self) -> PathSpace:
         return self._space
 
+    # NOT prefix stable: time is the outer loop and every step draws one uniform for *each* trial, so
+    # the stream position of trial j depends on how many trials are sampled together. The whole
+    # block is therefore always drawn (core/rng_layout.py) and the needed rows are sliced.
+    rng_prefix_stable = False
+
+    def elements_per_trial(self, n: int) -> int:
+        return n * self._k  # frozen: part of the RNG layout
+
     def work_per_trial(self, n: int) -> int:
         return n * self._k  # the inverse-CDF lookup compares against k cumulative probabilities
 
