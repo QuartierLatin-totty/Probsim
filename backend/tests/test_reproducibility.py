@@ -475,16 +475,37 @@ class LegacyCompatibilityTests(unittest.TestCase):
         self.assertEqual(e.block_trials, 20_000)
         np.testing.assert_array_equal(e.run(n_examples=0).y, _legacy_chunked_y(e))
 
+    def test_block_streams_golden(self):
+        """The layout itself, with nothing but integer arithmetic involved: the raw 64-bit words of blocks 0..2.
+
+        PCG64 and SeedSequence are frozen by NumPy and identical on every platform, so this holds on any OS, CPU and
+        NumPy version. It fails only if the seed construction / block numbering of the layout is changed, which
+        requires a new layout id (core/rng_layout.py).
+        """
+        want = [
+            "09a826788e916df286592180a874d138a0f66ecf7647a6cc873735a3de5370e3",
+            "4047507604e9c7aee8dfb93680698cd9ca77f40aed6e4a92117d892b68883003",
+            "f6ab17f83b9a3ea4ac44addc56cad0fdce564dbad7517ad8744385ec26a88c0a",
+        ]
+        for block, expected in enumerate(want):
+            raw = rng_layout.block_rng(9, block).bit_generator.random_raw(1000)
+            self.assertEqual(hashlib.sha256(raw.tobytes()).hexdigest(), expected, f"block {block}")
+
     @unittest.skipUnless(np.__version__.startswith("2.5."), "golden values were recorded with NumPy 2.5.x")
     def test_golden_values_numpy_2_5(self):
-        """Recorded with the baseline code (v1.0.0-baseline) and NumPy 2.5.4; guards the layout against accidental changes.
+        """Result hashes recorded with the baseline code (v1.0.0-baseline) and NumPy 2.5.4.
 
-        If this fails after a NumPy upgrade, NumPy changed how it turns random bits into numbers; see
-        docs/reproducibility.md (guarantees hold for one NumPy version) and re-record deliberately.
+        Only quantities that do not go through the platform's math library (libm) belong here: **integer-valued**
+        statistics of generators that draw integers/uniforms. Results built from ``normal``, ``exponential``, ...
+        values (Y = mean of normals) can differ in the last bit between operating systems or C runtimes, because
+        NumPy's samplers call ``log1p``/``exp`` in the distribution tails; those are covered by the *live*
+        comparison with the old layout (``test_iid_and_without_replacement_match_the_old_default_layout_exactly``),
+        which is exact on every platform. See docs/reproducibility.md.
+
+        If this fails after a NumPy upgrade, NumPy changed how it turns random bits into numbers (``permuted``,
+        integer sampling); re-record deliberately.
         """
         golden = {
-            ("iid normal n=30 t=200000", lambda: Experiment(iid("normal"), stat("mean"), 30, 200_000, 9)):
-                "f2f095206e57986c71bf9bafd5e1bae814c5ad79f9e3e855443ef1f5b28e8bc1",
             ("without replacement N=500 n=40 t=20000", lambda: Experiment(gen("without_replacement", range_size=500), stat("mean"), 40, 20_000, 9)):
                 "dd4a07b39c1d29c7820f81949b45abd227b99a6ff95b934488a954c181c70dc2",
             ("markov n=50 t=70000 (v2 layout; differs from v1 in the last block)", lambda: Experiment(markov2(), stat("count_of", target="a"), 50, 70_000, 9)):
