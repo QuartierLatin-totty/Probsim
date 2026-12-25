@@ -60,10 +60,13 @@ also reports a Wilson 95% interval for P(Y=1), which stays inside [0, 1] for rar
 
 ## Tests
 
-    backend:   160 tests (unittest/pytest) - statistics checked against exact formulas and SciPy;
+    backend:   165 tests (unittest/pytest) - statistics checked against exact formulas and SciPy;
                38 pin down bit-for-bit reproducibility (see docs/reproducibility.md);
                21 check every built-in distribution (moments, density, sampler fit) against SciPy;
-               40 check all 11 theory rules against exact enumeration and Monte Carlo
+               40 check all 11 theory rules against exact enumeration and Monte Carlo;
+               5 keep the benchmark harness working
+
+    benchmarks: `python backend/benchmarks/bench.py` (see docs/benchmarks.md; design decision: docs/adr/0002-compute-architecture.md)
     frontend:  not run in a browser; components were bundled with esbuild and server-rendered
                against real API responses (62 checks) using a stub for Recharts.
 
