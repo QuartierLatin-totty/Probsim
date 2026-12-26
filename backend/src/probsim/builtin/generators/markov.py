@@ -19,9 +19,13 @@ from ...core.params import Params, param
 from ...core.plugin import Preset
 from ...core.types import PathBatch, PathSpace, ValueKind
 from ...registries import generators
+from . import markov_kernel
 
 MAX_STATES = 100
 _TOL = 1e-8
+#: Uniforms drawn per kernel call. Bounds the extra memory (512 KB); it never changes results,
+#: because NumPy fills ``random((steps, trials))`` in the same order as ``steps`` separate calls.
+_SLAB_ELEMENTS = 65_536
 
 
 def _is_distribution(v: np.ndarray) -> bool:
@@ -181,15 +185,16 @@ class MarkovGenerator(Generator):
         return n * self._k  # the inverse-CDF lookup compares against k cumulative probabilities
 
     def sample(self, n: int, trials: int, rng: np.random.Generator) -> PathBatch:
-        # Time is a Python loop (the recursion is inherently sequential); trials are vectorised.
+        # The recursion over time is inherently sequential: it runs in a kernel (markov_kernel.py),
+        # fed with a slab of uniforms at a time. Same uniforms, same order as one draw per step.
         codes = np.empty((n, trials), dtype=np.int64)  # (time, trial): contiguous writes per step
-        x = np.searchsorted(self._init_cum, rng.random(trials), side="right")
-        codes[0] = x
-        for t in range(1, n):
-            u = rng.random(trials)
+        codes[0] = np.searchsorted(self._init_cum, rng.random(trials), side="right")
+        advance = markov_kernel.get_advance()
+        steps = max(1, _SLAB_ELEMENTS // max(1, trials))
+        for t in range(1, n, steps):
+            u = rng.random((min(steps, n - t), trials))
             # inverse CDF: next state = number of cumulative probabilities <= u
-            x = np.count_nonzero(self._cum[x] <= u[:, None], axis=1)
-            codes[t] = x
+            advance(self._cum, codes[t - 1], u, codes[t : t + u.shape[0]])
         codes = np.ascontiguousarray(codes.T)
         values = codes if self._state_values is None else self._state_values[codes]
         return PathBatch(values, self._space)

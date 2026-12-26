@@ -24,6 +24,7 @@ Git 管理を開始した後は、このコミットに `v1.0.0-baseline` タグ
 | NumPy | 2.5.4 および 2.5.5 | 宣言: `>=1.26`。1.26 系は未検証（下の注記を参照） |
 | Flask | 3.1.3（Werkzeug 3.1.9） | 宣言: `>=3.0` |
 | SciPy | 1.18.1 | テスト用（`[dev]` extras）。未導入だと一部テストが skip される |
+| Numba / llvmlite | 0.68.1 / 0.50.0 | 任意（`[fast]` extras）。2026-12-26 に NumPy 2.5.4・2.5.5 で確認（P3-04）。Windows・macOS は未検証 |
 | pytest | 9.2.0 | テスト用（`[dev]` extras） |
 | gunicorn | 27.0.1 | 本番起動の動作確認に使用（`[prod]` extras） |
 | Node.js | 22.23.5 | 他のバージョンは未検証 |

@@ -22,6 +22,8 @@ jobs:
     name: backend (tests + coverage)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      PROBSIM_KERNEL: numpy   # この job は Numba なしの経路（代替実装）を検証する
     defaults:
       run:
         working-directory: backend
@@ -64,6 +66,38 @@ jobs:
             backend/coverage.txt
             backend/coverage.xml
           if-no-files-found: warn
+
+  # P3-04: Numba を入れた経路。ブランチ保護の必須チェック名を変えないよう、matrix にせず別 job にする。
+  backend-numba:
+    name: backend (numba kernel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PROBSIM_KERNEL: numba   # Numba が使えなければ失敗させる（NumPy版に黙って切り替えない）
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,fast]"
+
+      - name: Show versions and kernel
+        run: |
+          python -c "import importlib.metadata as m; [print(p, m.version(p)) for p in ('numpy','numba','llvmlite')]"
+          python -c "from probsim.builtin.generators import markov_kernel as k; print('kernel:', k.warm_up())"
+
+      - name: Tests (pytest)
+        run: python -m pytest -q -rs
 
   frontend:
     name: frontend (build)

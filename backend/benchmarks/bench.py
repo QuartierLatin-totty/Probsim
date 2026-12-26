@@ -38,6 +38,7 @@ import numpy as np  # noqa: E402
 
 from probsim import __version__  # noqa: E402
 from probsim.builtin import load_builtin_plugins  # noqa: E402
+from probsim.builtin.generators import markov_kernel  # noqa: E402
 from probsim.core import ComponentRef, Experiment, RNG_LAYOUT  # noqa: E402
 from probsim.registries import generators, statistics as stat_registry  # noqa: E402
 
@@ -169,7 +170,7 @@ def environment() -> dict:
         commit = ""
     return {"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "platform": platform.platform(), "machine": platform.machine(), "cpu": cpu,
             "cpu_count": os.cpu_count(), "python": platform.python_version(), "numpy": np.__version__, "probsim": __version__, "rng_layout": RNG_LAYOUT,
-            "git_commit": commit}
+            "git_commit": commit, "markov_kernel": markov_kernel.warm_up()}
 
 
 def print_table(rows: list[dict], base: dict[str, dict] | None, threshold: float) -> list[str]:
@@ -211,7 +212,7 @@ def main(argv=None) -> int:
         print("no cases selected", file=sys.stderr)
         return 2
     env = environment()
-    print(f"Probsim benchmark  |  {env['platform']}  |  {env['cpu']} ({env['cpu_count']} logical CPUs)  |  Python {env['python']}, NumPy {env['numpy']}  |  layout {env['rng_layout']}")
+    print(f"Probsim benchmark  |  {env['platform']}  |  {env['cpu']} ({env['cpu_count']} logical CPUs)  |  Python {env['python']}, NumPy {env['numpy']}  |  layout {env['rng_layout']}  |  Markov kernel {env['markov_kernel']}")
     base = None
     if args.compare:
         base = {r["id"]: r for r in json.loads(Path(args.compare).read_text(encoding="utf-8"))["results"]}

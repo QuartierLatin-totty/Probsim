@@ -12,6 +12,7 @@ dependencies = ["numpy>=1.26", "flask>=3.0"]
 [project.optional-dependencies]
 dev = ["pytest", "scipy", "coverage"]   # scipy is only an oracle for tests
 prod = ["gunicorn"]
+fast = ["numba>=0.68.1"]   # compiled Markov kernel; without it the NumPy version is used
 
 [tool.setuptools.packages.find]
 where = ["src"]

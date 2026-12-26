@@ -8,6 +8,19 @@ Flask + NumPy engine for Monte Carlo probability simulations, built around:
 
     pip install -e ".[dev]"             # numpy, flask, pytest, scipy (scipy is only a test oracle)
 
+## Compiled Markov kernel (optional)
+
+    pip install -e ".[fast]"            # Numba
+
+The Markov chain's time loop exists twice (`builtin/generators/markov_kernel.py`): a NumPy version and a
+Numba-compiled one. Both use the same uniforms and give bit-identical results; only the speed differs.
+The environment variable `PROBSIM_KERNEL` selects one, once per process: `auto` (default: Numba if usable),
+`numpy`, or `numba` (fail at start-up if it cannot be used). The web app compiles the kernel when it starts
+(about 0.3-0.5 s). If no Numba cache directory is writable it compiles without a cache and logs a warning;
+`NUMBA_CACHE_DIR` sets the location. Check which backend is in use with:
+
+    python -c "from probsim.builtin.generators import markov_kernel as k; print(k.warm_up())"
+
 ## Run the tests
 
     PYTHONPATH=src:examples python -m unittest discover -s tests -v

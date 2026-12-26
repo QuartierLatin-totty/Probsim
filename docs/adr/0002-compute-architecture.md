@@ -1,6 +1,6 @@
 # ADR 0002: シミュレーション計算の実行方式（どこで、どのように実行するか）
 
-- 状態: **提案（レビュー待ち）**　対応する管理タスク: P3-01（ベンチマーク）／P3-02・P3-03・P3-04（実行時間モデル・締切とキャンセル・Markov高速化）／P4-01（実行モデルの設計判断）
+- 状態: **承認済み（2026-12-14）**。段階1のうち Markov カーネル（P3-04）は実装済み（第7章）　対応する管理タスク: P3-01（ベンチマーク）／P3-02・P3-03・P3-04（実行時間モデル・締切とキャンセル・Markov高速化）／P4-01（実行モデルの設計判断）
 - 作成日: 2026-12-14　測定環境: Linux、Xeon 2.1GHz、**論理CPU 1つ**、NumPy 2.5.4、Python 3.12（詳細は第1章）
 - 測定に使ったスクリプトと生データは `backend/benchmarks/`、`docs/benchmarks.md`、および提出物（P3-01フォルダ）の `tools/` にあります。
 
@@ -278,3 +278,16 @@
 | JavaScriptのPCG64とMarkov（NumPyとビット一致） | 一致。BigInt乱数 683ns/個、V8のMarkovループ 17〜41ns | `tools/pcg.js`、`tools/parity.py` |
 | libmの差（V8とglibc、20万引数） | `exp` 9.32%、`log` 7.23%、`log1p` 0.08%、`sqrt`・乗加算 0% | `tools/libm_probe.py` |
 | Numbaのwheelと依存（PyPI） | 3OS対応、`numpy<2.6`、llvmlite 40〜60MB | `tools/` の記録 |
+
+## 7. 実装メモ（P3-04、2026-12-26）
+
+承認された第5章の推奨のとおり、`builtin/generators/markov_kernel.py` に NumPy 版と Numba 版を置きました。
+試作パッチは使わず、`main`（4e46fc0）から実装しています。設計から具体化・変更した点は次のとおりです。
+
+- **乱数はまとめて、上限つきで引く**: 1 回のカーネル呼び出しにつき最大 65,536 個（512 KB）。第4-5節で見込んだ +5〜8 MB の増加はありません。引く順序は従来と同じです。
+- **経路の選択**: 環境変数 `PROBSIM_KERNEL`（`auto`／`numpy`／`numba`）。`auto` は Numba が使えなければ NumPy 版にします。
+- **キャッシュに書けない場合**: Numba はこのとき例外を出すため、キャッシュなしでコンパイルし直して警告を記録します。
+- **暖機**: `create_app()` で行います。
+- **CI**: ブランチ保護の必須チェック名を変えないよう、既存の job は NumPy 版のまま残し、`backend (numba kernel)` job を追加しました。
+- **版**: 結果がビット同一なので、`MarkovGenerator.version` と RNG レイアウトは変えていません。
+- **測定値**: `docs/benchmarks.md`。
