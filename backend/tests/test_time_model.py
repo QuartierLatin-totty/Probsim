@@ -6,8 +6,13 @@ they do not depend on the machine. The factor-2 accuracy check needs a quiet, ca
 """
 from __future__ import annotations
 
+import copy
+import json
+import os
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from probsim.builtin import load_builtin_plugins
@@ -96,6 +101,38 @@ class CoefficientTableTests(unittest.TestCase):
                 measured = time.perf_counter() - started
                 self.assertLess(max(predicted, 0.1) / max(measured, 0.1), 6)
                 self.assertLess(max(measured, 0.1) / max(predicted, 0.1), 6)
+
+
+class CoefficientFileTests(unittest.TestCase):
+    """PROBSIM_TIME_COEFFICIENTS: coefficients of another machine, without editing the source."""
+
+    def use(self, table) -> str:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "c.json"
+        path.write_text(json.dumps(table), encoding="utf-8")
+        patch = mock.patch.dict(os.environ, {time_model.ENV_VAR: str(path)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        return str(path)
+
+    def test_the_file_replaces_the_defaults(self):
+        table = copy.deepcopy(COEFFICIENTS)
+        before = time_model.estimate_seconds(gen("iid"), stat("mean"), 1000, 100_000)
+        table["iid"]["normal"] *= 10
+        self.use(table)
+        self.assertGreater(time_model.estimate_seconds(gen("iid"), stat("mean"), 1000, 100_000), 5 * before)
+
+    def test_incomplete_or_invalid_files_stop_the_server_at_start_up(self):
+        for name, damage in (("missing", lambda t: t["markov"].pop("numba")),
+                             ("negative", lambda t: t.__setitem__("base", -1)),
+                             ("text", lambda t: t["iid"].__setitem__("normal", "fast"))):
+            with self.subTest(name):
+                table = copy.deepcopy(COEFFICIENTS)
+                damage(table)
+                self.use(table)
+                with self.assertRaises(ValueError):
+                    create_app()
 
 
 class AdmissionTests(unittest.TestCase):

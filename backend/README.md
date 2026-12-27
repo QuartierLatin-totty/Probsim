@@ -39,13 +39,17 @@ element count. `service/time_model.py` adds up sampling, statistic, per-trial an
 theory, using the coefficients in `service/time_coefficients.py`. The web app's `/experiments/validate`
 returns `predicted_seconds`. Path length and trial limits still apply.
 
-**Recalibrate on the machine that serves requests** (and after upgrading NumPy, Numba or a kernel), idle:
+**Calibrate on the machine that serves requests** (and after upgrading NumPy, Numba or a kernel), idle.
+The built-in defaults come from a Linux development machine; on another machine they can be off by 3x.
 
-    python benchmarks/calibrate.py --write     # measures (under a minute) and rewrites time_coefficients.py
-    python benchmarks/calibrate.py --verify    # predicted vs measured; exit code 1 if any case is off by > 2x
-    PROBSIM_KERNEL=numpy python benchmarks/calibrate.py --verify     # the same for the NumPy kernel
+    python benchmarks/calibrate.py --out coefficients.local.json --verify
+    PROBSIM_TIME_COEFFICIENTS=coefficients.local.json gunicorn -w 4 'wsgi:app'
 
-(PowerShell: `$env:PROBSIM_KERNEL="numpy"`.) `--verify` counts times below 0.1 s as 0.1 s: admission does not
+(PowerShell: `$env:PROBSIM_TIME_COEFFICIENTS="coefficients.local.json"`.) `*.local.json` is ignored by git.
+`--verify` exits with code 1 if any case is off by more than 2x; with `PROBSIM_KERNEL=numpy` it checks the
+NumPy kernel.
+
+`--verify` counts times below 0.1 s as 0.1 s: admission does not
 depend on them. When adding a built-in distribution, statistic or generator, add it to the calibration.
 Third-party plugins are estimated from `work_per_trial` with a generic coefficient, without the factor-2
 claim; the deadline protects against a wrong estimate.

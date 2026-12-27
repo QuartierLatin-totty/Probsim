@@ -1,20 +1,23 @@
 """Measure the coefficients of the run-time model and check its accuracy (P3-02).
 
     cd backend
-    python benchmarks/calibrate.py            # measure and print the coefficients (about 1 min)
-    python benchmarks/calibrate.py --write    # ... and write src/probsim/service/time_coefficients.py
-    python benchmarks/calibrate.py --verify   # compare prediction and measurement (a few minutes)
+    python benchmarks/calibrate.py --out coefficients.local.json --verify   # calibrate, then check (minutes)
+    python benchmarks/calibrate.py --verify                                 # check the current coefficients
+    python benchmarks/calibrate.py --write-defaults                         # maintainers: rewrite the defaults
 
-Run it on the machine that serves requests, idle. ``PROBSIM_KERNEL`` does not matter for measuring
+A server uses the written file when ``PROBSIM_TIME_COEFFICIENTS`` names it. Run this on the machine
+that serves requests, idle. ``PROBSIM_KERNEL`` does not matter for measuring
 (both Markov kernels are measured if Numba is installed); for ``--verify`` it selects the kernel.
 """
 from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import platform
 import pprint
+import statistics as stdlib_statistics
 import sys
 import time
 from pathlib import Path
@@ -35,14 +38,15 @@ TARGET = ROOT / "src" / "probsim" / "service" / "time_coefficients.py"
 FLOOR = 0.1  # seconds: below this, admission does not depend on the prediction
 
 
-def best(fn, repeat=3):
+def typical(fn, repeat=5):
+    """Median, not minimum: a request is served at the machine's usual speed, not its best."""
     fn()  # warm-up
     times = []
     for _ in range(repeat):
         t = time.perf_counter()
         fn()
         times.append(time.perf_counter() - t)
-    return min(times)
+    return stdlib_statistics.median(times)
 
 
 def gen(id_, **p):
@@ -66,7 +70,7 @@ def finite(m):
 
 
 def sample_time(g, n, trials):
-    return best(lambda: g.sample(n, trials, rng_layout.block_rng(1, 0)))
+    return typical(lambda: g.sample(n, trials, rng_layout.block_rng(1, 0)))
 
 
 def per_element(g, n=100, trials=20_000):
@@ -111,20 +115,20 @@ def measure():
         for sid in ("sum", "mean", "variance", "std", "median", "minimum", "maximum", "range", "first_value",
                     "last_value", "count_of", "ci_covers_mean"):
             s = stat(sid)
-            c[table][sid] = best(lambda: s.compute(batch)) / batch.values.size
+            c[table][sid] = typical(lambda: s.compute(batch)) / batch.values.size
 
     short = iid("normal").sample(100_000, 5, rng_layout.block_rng(1, 0))
-    c["running_variance_step"] = best(lambda: stat("variance").running(short), 1) / 100_000
-    c["running_element"] = best(lambda: stat("maximum").running(short)) / short.values.size
+    c["running_variance_step"] = typical(lambda: stat("variance").running(short), 3) / 100_000
+    c["running_element"] = typical(lambda: stat("maximum").running(short)) / short.values.size
 
     g, s, trials = iid("normal"), stat("mean"), 1_000_000
-    run = best(lambda: Experiment(g, s, 1, trials, 1).run(n_examples=0))
+    run = typical(lambda: Experiment(g, s, 1, trials, 1).run(n_examples=0))
     c["per_trial"] = max(run - sample_time(g, 1, trials) - trials * c["statistic"]["mean"], 0.0) / trials
-    c["base"] = best(lambda: Experiment(g, s, 1, 1, 1).run(n_examples=1))
+    c["base"] = typical(lambda: Experiment(g, s, 1, 1, 1).run(n_examples=1))
 
     m = markov(2)
     steps = 200_000
-    c["theory_markov_step"] = best(lambda: theory.lookup(m, stat("mean"), steps), 1) / steps
+    c["theory_markov_step"] = typical(lambda: theory.lookup(m, stat("mean"), steps), 3) / steps
 
     kernels = ["numpy"] + (["numba"] if importlib.util.find_spec("numba") else [])
     previous = os.environ.get(markov_kernel.ENV_VAR)
@@ -180,11 +184,15 @@ def grid():
 
 
 def measure_run(g, s, n, trials):
+    """Median of three runs; a run longer than 2 s is measured once."""
     e = Experiment(g, s, n, trials, 1)
-    t = time.perf_counter()
-    e.run(n_examples=5)
-    theory.lookup(g, s, n)
-    return time.perf_counter() - t
+    times = []
+    while len(times) < 3 and not (times and times[0] > 2):
+        t = time.perf_counter()
+        e.run(n_examples=5)
+        theory.lookup(g, s, n)
+        times.append(time.perf_counter() - t)
+    return stdlib_statistics.median(times)
 
 
 def verify(budget: float) -> float:
@@ -207,18 +215,29 @@ def verify(budget: float) -> float:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--write", action="store_true")
+    ap.add_argument("--out", metavar="FILE", help="measure and write the coefficients as JSON")
+    ap.add_argument("--write-defaults", action="store_true", help="measure and rewrite time_coefficients.py")
+    ap.add_argument("--coefficients", metavar="FILE", help="verify this file instead of the current ones")
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--budget", type=float, default=20.0)
     args = ap.parse_args(argv)
-    if args.verify:
-        return 0 if verify(args.budget) <= 2 else 1
-    c = measure()
-    pprint.pprint(c, width=100, sort_dicts=False)
-    if args.write:
-        write(c)
-        print(f"written: {TARGET}")
-    return 0
+    if args.out or args.write_defaults or not args.verify:
+        c = measure()
+        if args.out:
+            Path(args.out).write_text(json.dumps(c, indent=1) + "\n", encoding="utf-8")
+            args.coefficients = args.out
+            print(f"written: {args.out}")
+        if args.write_defaults:
+            write(c)
+            print(f"written: {TARGET}")
+        if not (args.out or args.write_defaults):
+            pprint.pprint(c, width=100, sort_dicts=False)
+    if not args.verify:
+        return 0
+    if args.coefficients:
+        os.environ[time_model.ENV_VAR] = str(Path(args.coefficients).resolve())
+    print(f"coefficients: {os.environ.get(time_model.ENV_VAR) or 'built-in defaults'}")
+    return 0 if verify(args.budget) <= 2 else 1
 
 
 if __name__ == "__main__":
