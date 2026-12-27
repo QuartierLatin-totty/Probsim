@@ -546,7 +546,7 @@ class AnalysisTests(unittest.TestCase):
 class ServiceAndApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = create_app({"PROBSIM_LIMITS": Limits(max_trials=100_000, max_work=5_000_000)})
+        cls.app = create_app({"PROBSIM_LIMITS": Limits(max_trials=100_000, max_seconds=2.0)})
         cls.c = cls.app.test_client()
 
     def body(self, **over):

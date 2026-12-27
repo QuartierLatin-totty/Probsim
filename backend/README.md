@@ -32,6 +32,24 @@ The environment variable `PROBSIM_KERNEL` selects one, once per process: `auto` 
     FLASK_APP=probsim.web:create_app FLASK_ENV=development flask run --port 5000   # dev
     gunicorn -w 4 'wsgi:app'                                                        # prod (from backend/, src/ on PYTHONPATH)
 
+## Admission by predicted run time
+
+Experiments are accepted by predicted seconds (`Limits.max_seconds`, default 20, `None` = off), not by
+element count. `service/time_model.py` adds up sampling, statistic, per-trial analysis, example paths and
+theory, using the coefficients in `service/time_coefficients.py`. The web app's `/experiments/validate`
+returns `predicted_seconds`. Path length and trial limits still apply.
+
+**Recalibrate on the machine that serves requests** (and after upgrading NumPy, Numba or a kernel), idle:
+
+    python benchmarks/calibrate.py --write     # measures (under a minute) and rewrites time_coefficients.py
+    python benchmarks/calibrate.py --verify    # predicted vs measured; exit code 1 if any case is off by > 2x
+    PROBSIM_KERNEL=numpy python benchmarks/calibrate.py --verify     # the same for the NumPy kernel
+
+(PowerShell: `$env:PROBSIM_KERNEL="numpy"`.) `--verify` counts times below 0.1 s as 0.1 s: admission does not
+depend on them. When adding a built-in distribution, statistic or generator, add it to the calibration.
+Third-party plugins are estimated from `work_per_trial` with a generic coefficient, without the factor-2
+claim; the deadline protects against a wrong estimate.
+
 ## Deadline and cancellation
 
 The service stops a run or trace after `Limits.deadline_seconds` (default 25 s, `None` = off) and returns

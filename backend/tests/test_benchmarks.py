@@ -12,6 +12,7 @@ from pathlib import Path
 
 from probsim.service import Limits
 
+MAX_CASE_ELEMENTS = 200_000_000
 BENCH_PATH = Path(__file__).resolve().parent.parent / "benchmarks" / "bench.py"
 _spec = importlib.util.spec_from_file_location("probsim_bench", BENCH_PATH)
 bench = importlib.util.module_from_spec(_spec)
@@ -42,7 +43,7 @@ class BenchmarkCaseTests(unittest.TestCase):
                 self.assertEqual(exp.trials, case.trials)
                 work = bench.elements(case)
                 self.assertGreater(work, 0)
-                self.assertLessEqual(work, lim.max_work, "a benchmark case the server would reject")
+                self.assertLessEqual(work, MAX_CASE_ELEMENTS, "a benchmark case larger than the heavy tier is meant to be")
                 self.assertLessEqual(case.n, lim.max_path_length)
                 self.assertLessEqual(case.trials, lim.max_trials)
 

@@ -284,7 +284,7 @@ class ServiceIdentificationTests(unittest.TestCase):
             self.assertNotIn(word, key)
 
     def test_limits_dict_is_unchanged(self):
-        self.assertEqual(set(Limits().to_dict()), {"max_trials", "max_path_length", "max_work", "max_examples"})
+        self.assertEqual(set(Limits().to_dict()), {"max_trials", "max_path_length", "max_seconds", "max_examples"})
 
     def test_different_server_settings_give_identical_api_results_and_traces(self):
         """The original bug: same spec + seed, different server chunk setting -> different numbers."""

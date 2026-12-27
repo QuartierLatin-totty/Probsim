@@ -21,7 +21,7 @@ python benchmarks/bench.py --tier standard --compare benchmarks/results/before.j
 |---|---|---|
 | quick | UIで人が行う大きさの実験（API経由を含む） | 約10秒 |
 | standard | 数秒までの実験（100万試行、n=1000×20万試行 など） | 約1〜2分 |
-| heavy | 受付上限（max_work = 2億要素）付近。gunicornの既定30秒を超えるケースを含む | 約2分 |
+| heavy | 2億要素（P3-02 より前の受付上限 max_work）付近。gunicornの既定30秒を超えるケースを含む | 約2分 |
 
 出力の列: `best s`（最短の実行時間）、`median s`、`Melem/s`（1秒あたりの処理要素数。`work_per_trial × trials` を時間で割った値）、
 `peak MB`（tracemallocで測ったNumPy配列のピーク。プロセス全体のメモリではない）。
@@ -114,3 +114,16 @@ Markovの遷移計算だけを Numba でコンパイルした使い捨ての試�
 | H03 | Markov 2 states, n=100,000 x 1,000 (at the admission limit) | 55.2653 | 1.0399 | **53.1倍** |  → 32.0 |
 
 JITコンパイルの初回コスト: 最初のMarkov実行が約0.26秒（コンパイル結果をディスクに保存した2回目以降のプロセス）〜約0.48秒（初回）増えます。
+
+## 実行時間モデルの精度（P3-02、2026-12-27）
+
+受付は要素数（`max_work`）ではなく予測秒数（`Limits.max_seconds`、20 秒）で判定します。係数は
+`service/time_coefficients.py`、再較正と検証は `benchmarks/calibrate.py`（手順は `backend/README.md`）。
+
+| 対象（Xeon、論理CPU 1、NumPy 2.5.4、Numba 0.68.1） | 予測と実測の比の最大 |
+|---|---:|
+| `--verify` の検証ケース、Numba 版 | 1.39 |
+| `--verify` の検証ケース、NumPy 版 | 1.59 |
+
+0.1 秒未満の時間は 0.1 秒として比べます（受付の判定に影響しないため）。予測が 40 秒を超えるケースは実測しません。
+別のマシンでは係数が合わないことがあるので、稼働環境で再較正してください。

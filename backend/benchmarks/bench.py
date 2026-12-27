@@ -92,7 +92,7 @@ CASES = [
     Case("S08", "standard", "Markov 2 states, n=10,000 x 1,000", ("markov", WEATHER), COUNT_A, 10_000, 1_000),
     Case("S09", "standard", "Markov 10 states, n=1000 x 2,000", ("markov", _markov_k(10)), ("count_of", {"target": "s0"}), 1000, 2_000),
     Case("S10", "standard", "Markov 2 states, n=100,000 x 10 (long paths, few trials)", ("markov", WEATHER), COUNT_A, 100_000, 10),
-    # ---- heavy: near the admission limits (max_work = 2e8); opt in
+    # ---- heavy: 2e8 elements (the admission limit before P3-02); opt in
     Case("H01", "heavy", "Markov 2 states, n=100,000 x 100", ("markov", WEATHER), COUNT_A, 100_000, 100),
     Case("H02", "heavy", "Markov 2 states, n=100,000 x 700 (longer than gunicorn's 30 s)", ("markov", WEATHER), COUNT_A, 100_000, 700),
     Case("H03", "heavy", "Markov 2 states, n=100,000 x 1,000 (at the admission limit)", ("markov", WEATHER), COUNT_A, 100_000, 1_000),

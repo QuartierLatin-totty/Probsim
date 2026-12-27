@@ -28,6 +28,7 @@ from ..core.plugin import Registry
 from ..core.results import ContinuousHistogram, ExperimentResult, TrialResult
 from ..core.rng_layout import RNG_LAYOUT, SUPPORTED_RNG_LAYOUTS
 from ..core.theory import TheoreticalLaw, TheoryRegistry
+from .time_model import estimate_seconds
 
 MAX_SEED = 2**53 - 1  # largest integer JavaScript can represent exactly
 
@@ -41,7 +42,9 @@ class Limits:
 
     max_trials: int = 2_000_000
     max_path_length: int = 1_000_000
-    max_work: int = 200_000_000  # generator.work_per_trial(n) * trials
+    #: Admission: an experiment predicted (``time_model``) to take longer than this is rejected before
+    #: it starts (``None`` = no check). Below the deadline, because the prediction is rough.
+    max_seconds: float | None = 20.0
     max_examples: int = 20
     chunk_elements: int = DEFAULT_CHUNK_ELEMENTS  # scheduling granularity only; never changes results
     workers: int = 1  # worker processes per experiment; never changes results
@@ -51,7 +54,7 @@ class Limits:
     deadline_seconds: float | None = 25.0
 
     def to_dict(self) -> dict[str, int]:
-        return {k: getattr(self, k) for k in ("max_trials", "max_path_length", "max_work", "max_examples")}
+        return {k: getattr(self, k) for k in ("max_trials", "max_path_length", "max_seconds", "max_examples")}
 
 
 # ------------------------------------------------------------------------ request
@@ -205,7 +208,8 @@ class ExperimentService:
             "limits": self.limits.to_dict(),
         }
 
-    def build(self, req: ExperimentRequest, seed: int) -> Experiment:
+    def build(self, req: ExperimentRequest, seed: int, *, examples: int | None = None) -> Experiment:
+        """``examples`` overrides the request's number of example paths in the run-time prediction."""
         lim = self.limits
         if req.trials > lim.max_trials:
             raise LimitExceededError(f"trials may be at most {lim.max_trials:,}", [{"loc": ["trials"], "message": f"max {lim.max_trials}"}])
@@ -213,14 +217,21 @@ class ExperimentService:
             raise LimitExceededError(f"n may be at most {lim.max_path_length:,}", [{"loc": ["n"], "message": f"max {lim.max_path_length}"}])
         generator = self.generators.create(req.generator)
         statistic = self.statistics.create(req.statistic)
-        work = generator.work_per_trial(req.n) * req.trials
-        if work > lim.max_work:
-            raise LimitExceededError(
-                f"this experiment needs about {work:,} element operations; the limit is {lim.max_work:,}. "
-                "Reduce n or trials."
-            )
-        return Experiment(generator, statistic, req.n, req.trials, seed, chunk_elements=lim.chunk_elements,
-                          workers=lim.workers, rng_layout=req.rng_layout or RNG_LAYOUT)
+        experiment = Experiment(generator, statistic, req.n, req.trials, seed, chunk_elements=lim.chunk_elements,
+                                workers=lim.workers, rng_layout=req.rng_layout or RNG_LAYOUT)
+        if lim.max_seconds is not None:  # after Experiment(): only valid combinations are estimated
+            predicted = self.predict_seconds(experiment, req, examples)
+            if predicted > lim.max_seconds:
+                raise LimitExceededError(
+                    f"this experiment is predicted to take about {predicted:.0f} s; the limit is "
+                    f"{lim.max_seconds:g} s. Reduce n or trials.",
+                    [{"loc": ["trials"], "message": "reduce n or trials"}],
+                )
+        return experiment
+
+    def predict_seconds(self, experiment: Experiment, req: ExperimentRequest, examples: int | None = None) -> float:
+        return estimate_seconds(experiment.generator, experiment.statistic, req.n, req.trials,
+                                min(req.examples if examples is None else examples, self.limits.max_examples))
 
     def validate(self, req: ExperimentRequest) -> dict[str, Any]:
         exp = self.build(req, 0)
@@ -230,6 +241,7 @@ class ExperimentService:
             "path_space": space.to_dict(),
             "output": {"kind": exp.statistic.output_kind(space)},
             "has_theory": self.theory.lookup(exp.generator, exp.statistic, req.n) is not None,
+            "predicted_seconds": round(self.predict_seconds(exp, req), 3),
         })
 
     def run(self, req: ExperimentRequest) -> dict[str, Any]:
@@ -280,7 +292,8 @@ class ExperimentService:
         """Regenerate one trial of a finished experiment: 'show me the path behind this Y'."""
         assert req.seed is not None and req.index is not None
         control = RunControl(self.limits.deadline_seconds)
-        exp = self.build(req, req.seed)
+        # No example paths: whatever run was admitted, the trace of one of its trials is admitted too.
+        exp = self.build(req, req.seed, examples=0)
         t = exp.trial(req.index, control=control)
         return to_jsonable({
             "path_space": exp.generator.path_space().to_dict(), "trial": _trial_payload(t),
