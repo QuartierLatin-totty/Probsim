@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ...core.control import checkpoint
 from ...core.errors import ParameterError
 from ...core.generator import Generator
 from ...core.params import Params, param
@@ -192,6 +193,7 @@ class MarkovGenerator(Generator):
         advance = markov_kernel.get_advance()
         steps = max(1, _SLAB_ELEMENTS // max(1, trials))
         for t in range(1, n, steps):
+            checkpoint()  # one block of long paths can take seconds
             u = rng.random((min(steps, n - t), trials))
             # inverse CDF: next state = number of cumulative probabilities <= u
             advance(self._cum, codes[t - 1], u, codes[t : t + u.shape[0]])

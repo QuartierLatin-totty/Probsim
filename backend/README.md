@@ -32,6 +32,21 @@ The environment variable `PROBSIM_KERNEL` selects one, once per process: `auto` 
     FLASK_APP=probsim.web:create_app FLASK_ENV=development flask run --port 5000   # dev
     gunicorn -w 4 'wsgi:app'                                                        # prod (from backend/, src/ on PYTHONPATH)
 
+## Deadline and cancellation
+
+The service stops a run or trace after `Limits.deadline_seconds` (default 25 s, `None` = off) and returns
+HTTP 422 `deadline_exceeded` without any partial result. Keep it below gunicorn's `--timeout` (default 30 s).
+
+In a script or worker, pass a `RunControl`:
+
+    control = RunControl(timeout=10, on_progress=lambda done, total: ...)
+    experiment.run(control=control)      # control.cancel() from another thread stops it
+
+Stopping is cooperative: the engine checks before every logical block and before analysing the results.
+A plugin whose single block can take seconds should call `probsim.core.checkpoint()` inside its loop;
+one that does not can overrun the deadline by the length of a block. The HTTP API cannot cancel a running
+request (closing the browser tab does not stop it); that needs the job API planned in P4.
+
 ## Layers (dependencies point downward only)
 
     web/       Flask: parse JSON, call service, map errors             (knows HTTP)

@@ -57,6 +57,18 @@ class LimitExceededError(ProbSimError):
     http_status = 422
 
 
+class DeadlineExceededError(ProbSimError):
+    """The run passed its deadline. 422 like ``limit_exceeded``: repeating the same request will not help."""
+
+    code = "deadline_exceeded"
+    http_status = 422
+
+
+class ExperimentCancelledError(ProbSimError):
+    code = "cancelled"
+    http_status = 409
+
+
 class ComputationError(ProbSimError):
     """A plugin misbehaved (wrong shape, non-finite output, ...). This is a server-side bug."""
 

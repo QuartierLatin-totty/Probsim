@@ -1,8 +1,11 @@
 """Domain layer. Pure Python + NumPy: no Flask, no I/O, no global state."""
 from .analysis import build_histogram, downsample_indices, running_mean_curve, summarize, wilson_interval
+from .control import RunControl, checkpoint
 from .distribution import Distribution
 from .errors import (
     ComputationError,
+    DeadlineExceededError,
+    ExperimentCancelledError,
     IncompatibleError,
     LimitExceededError,
     MalformedRequestError,

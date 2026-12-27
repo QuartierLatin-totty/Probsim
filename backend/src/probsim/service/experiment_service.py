@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import secrets
 import threading
@@ -19,7 +20,8 @@ import numpy as np
 
 from .. import __version__
 from ..core.analysis import downsample_indices
-from ..core.errors import LimitExceededError, MalformedRequestError, ParameterError
+from ..core.control import RunControl
+from ..core.errors import DeadlineExceededError, LimitExceededError, MalformedRequestError, ParameterError
 from ..core.experiment import DEFAULT_CHUNK_ELEMENTS, Experiment
 from ..core.params import ComponentRef
 from ..core.plugin import Registry
@@ -28,6 +30,8 @@ from ..core.rng_layout import RNG_LAYOUT, SUPPORTED_RNG_LAYOUTS
 from ..core.theory import TheoreticalLaw, TheoryRegistry
 
 MAX_SEED = 2**53 - 1  # largest integer JavaScript can represent exactly
+
+log = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------------------ limits
@@ -42,6 +46,9 @@ class Limits:
     chunk_elements: int = DEFAULT_CHUNK_ELEMENTS  # scheduling granularity only; never changes results
     workers: int = 1  # worker processes per experiment; never changes results
     cache_entries: int = 64
+    #: Seconds one run or trace may take before it is stopped (``None`` = no limit). Keep it below the
+    #: web server's request timeout (gunicorn: 30 s) so the client gets a JSON error, not a dead worker.
+    deadline_seconds: float | None = 25.0
 
     def to_dict(self) -> dict[str, int]:
         return {k: getattr(self, k) for k in ("max_trials", "max_path_length", "max_work", "max_examples")}
@@ -232,9 +239,15 @@ class ExperimentService:
         if cached is not None:
             return cached
 
+        control = RunControl(self.limits.deadline_seconds)
         exp = self.build(req, seed)
         examples = min(req.examples, self.limits.max_examples)
-        res = exp.run(n_examples=examples)
+        try:
+            res = exp.run(n_examples=examples, control=control)
+        except DeadlineExceededError:
+            log.warning("experiment stopped at the %ss deadline: generator=%s statistic=%s n=%d trials=%d",
+                        control.timeout, req.generator.id, req.statistic.id, req.n, req.trials)
+            raise
         law = self.theory.lookup(exp.generator, exp.statistic, req.n)
         space = exp.generator.path_space()
         payload = to_jsonable({
@@ -266,8 +279,9 @@ class ExperimentService:
     def trace(self, req: ExperimentRequest) -> dict[str, Any]:
         """Regenerate one trial of a finished experiment: 'show me the path behind this Y'."""
         assert req.seed is not None and req.index is not None
+        control = RunControl(self.limits.deadline_seconds)
         exp = self.build(req, req.seed)
-        t = exp.trial(req.index)
+        t = exp.trial(req.index, control=control)
         return to_jsonable({
             "path_space": exp.generator.path_space().to_dict(), "trial": _trial_payload(t),
             "meta": {"rng_layout": exp.rng_layout, "block_trials": exp.block_trials},

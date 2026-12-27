@@ -12,6 +12,7 @@ from typing import Literal
 
 import numpy as np
 
+from ...core.control import checkpoint
 from ...core.errors import ParameterError
 from ...core.params import Params, param
 from ...core.plugin import Preset
@@ -94,6 +95,8 @@ class Variance(Statistic):
         m2 = np.zeros(rows)
         out = np.full((rows, n), np.nan)
         for k in range(n):
+            if k % 4096 == 0:
+                checkpoint()  # a Python loop over the path: seconds for very long paths
             x = v[:, k]
             delta = x - mean
             mean += delta / (k + 1)
