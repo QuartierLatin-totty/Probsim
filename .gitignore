@@ -10,3 +10,4 @@ coverage.xml
 coverage.txt
 htmlcov/
 backend/benchmarks/results/
+*.local.json

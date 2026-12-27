@@ -22,7 +22,9 @@ chunking or number of workers: see `docs/reproducibility.md`.
 the server accepts takes about 1 s). Without it the NumPy version gives the same numbers but can take longer than
 gunicorn's 30 s timeout.
 
-A run or trace that takes longer than 25 s (`Limits.deadline_seconds`) is stopped and answered with HTTP 422,
+An experiment predicted to take longer than 20 s (`Limits.max_seconds`) is rejected before it starts (422
+`limit_exceeded`). The prediction uses coefficients measured on one machine; calibrate on the server and set
+`PROBSIM_TIME_COEFFICIENTS` (`backend/README.md`). A run or trace that takes longer than 25 s (`Limits.deadline_seconds`) is stopped and answered with HTTP 422,
 `{"error": {"code": "deadline_exceeded", ...}}`. Keep the deadline below the web server's request timeout.
 
 ## Layers (dependencies point downward only)
@@ -67,14 +69,15 @@ also reports a Wilson 95% interval for P(Y=1), which stays inside [0, 1] for rar
 
 ## Tests
 
-    backend:   195 tests (unittest/pytest) - statistics checked against exact formulas and SciPy;
+    backend:   209 tests (unittest/pytest) - statistics checked against exact formulas and SciPy;
                38 pin down bit-for-bit reproducibility (see docs/reproducibility.md);
                21 check every built-in distribution (moments, density, sampler fit) against SciPy;
                40 check all 11 theory rules against exact enumeration and Monte Carlo;
                5 keep the benchmark harness working;
                12 check that the NumPy and Numba Markov kernels return the numbers of the old loop
                (3 of them need Numba and are skipped without it);
-               18 cover the deadline, cancellation and progress hooks
+               18 cover the deadline, cancellation and progress hooks;
+               14 cover the run-time prediction and time-based admission
 
     benchmarks: `python backend/benchmarks/bench.py` (see docs/benchmarks.md; design decision: docs/adr/0002-compute-architecture.md)
     frontend:  not run in a browser; components were bundled with esbuild and server-rendered
