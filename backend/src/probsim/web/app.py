@@ -5,6 +5,7 @@ from typing import Any, Mapping
 
 from flask import Flask
 
+from ..builtin.generators import markov_kernel
 from ..plugins import load_all_plugins
 from ..registries import distributions, generators, statistics, theory
 from ..service import ExperimentService, Limits
@@ -19,6 +20,7 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         app.config.update(config)
 
     load_all_plugins()
+    markov_kernel.warm_up()  # compile at start-up, not inside the first request
     app.extensions["probsim.service"] = ExperimentService(
         generators, statistics, distributions, theory, limits=app.config["PROBSIM_LIMITS"]
     )

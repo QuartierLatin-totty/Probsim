@@ -8,15 +8,19 @@ Browser-based probability simulation: **Generator → sample path → Statistic 
 ## Run
 
     cd backend
-    pip install -e ".[dev]"
+    pip install -e ".[dev]"            # add ".[dev,fast]" for the compiled Markov kernel (Numba)
     PYTHONPATH=src python -m unittest discover -s tests -v     # or: pytest
     FLASK_APP=probsim.web:create_app flask run --port 5000      # dev
-    gunicorn -w 4 'wsgi:app'                                    # prod
+    gunicorn -w 4 'wsgi:app'                                    # prod (install ".[prod,fast]", see below)
 
     cd ../frontend && npm install && npm run dev
 
 Results are reproducible bit for bit for the same spec, seed, RNG layout and NumPy version, whatever the server's
 chunking or number of workers: see `docs/reproducibility.md`.
+
+**Markov chains in production: install `fast`.** With Numba the time loop is compiled (the largest Markov experiment
+the server accepts takes about 1 s). Without it the NumPy version gives the same numbers but can take longer than
+gunicorn's 30 s timeout.
 
 ## Layers (dependencies point downward only)
 
@@ -60,11 +64,13 @@ also reports a Wilson 95% interval for P(Y=1), which stays inside [0, 1] for rar
 
 ## Tests
 
-    backend:   165 tests (unittest/pytest) - statistics checked against exact formulas and SciPy;
+    backend:   177 tests (unittest/pytest) - statistics checked against exact formulas and SciPy;
                38 pin down bit-for-bit reproducibility (see docs/reproducibility.md);
                21 check every built-in distribution (moments, density, sampler fit) against SciPy;
                40 check all 11 theory rules against exact enumeration and Monte Carlo;
-               5 keep the benchmark harness working
+               5 keep the benchmark harness working;
+               12 check that the NumPy and Numba Markov kernels return the numbers of the old loop
+               (3 of them need Numba and are skipped without it)
 
     benchmarks: `python backend/benchmarks/bench.py` (see docs/benchmarks.md; design decision: docs/adr/0002-compute-architecture.md)
     frontend:  not run in a browser; components were bundled with esbuild and server-rendered

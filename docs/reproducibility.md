@@ -20,6 +20,7 @@
 - `workers`（並列度）と実行順序
 - 試行範囲の分割方法（`Experiment.run_range`）
 - 試行数の増減（`trials` を増やしても、先頭部分は変わらない）
+- Markov の時間ループの実装（NumPy 版／Numba 版、`PROBSIM_KERNEL`。テスト: `tests/test_markov_kernel.py`）
 
 ## 2. 保証しないこと
 
@@ -112,7 +113,7 @@
 | Markov n=1000・4,000試行／n=10,000・100試行 | 1.07倍／0.66倍 |
 | **Markov の小さな実験**（n=30・1万試行、n=50・1,000試行） | **約3倍**（約12 ms → 36 ms）。非 prefix-stable なので最後の部分ブロックもブロック全体を生成するため |
 
-ピークメモリは1ブロック分（約16 MB、float64）で、旧実装と同等以下。Markov の小さな実験の改善は P3-04 で扱います。
+ピークメモリは1ブロック分（約16 MB、float64）で、旧実装と同等以下。Markov の小さな実験の改善は P3-04 で扱いました（Numba 版で解消。`docs/benchmarks.md`。NumPy 版ではこの表のとおりです）。
 
 ## 7. 並列実行
 
