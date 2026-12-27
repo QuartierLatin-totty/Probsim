@@ -22,15 +22,15 @@ from __future__ import annotations
 
 import multiprocessing
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass
-from itertools import repeat
 from typing import Iterator
 
 import numpy as np
 
 from . import rng_layout as layout
 from .analysis import build_histogram, running_mean_curve, summarize
+from .control import RunControl, active
 from .errors import ComputationError, ParameterError
 from .generator import Generator
 from .results import ExperimentResult, TrialResult
@@ -38,6 +38,7 @@ from .statistic import Statistic
 from .types import PathBatch
 
 DEFAULT_CHUNK_ELEMENTS = 2_000_000
+_POLL_SECONDS = 0.05  # how often a parallel run looks at its deadline while workers are busy
 
 
 def _require_int(name: str, value: object, minimum: int) -> None:
@@ -151,8 +152,33 @@ class Experiment:
             for i in range(hi - lo)
         ]
 
+    def _run_pool(self, plan, n_workers: int, n_examples: int, control: RunControl | None) -> list:
+        """Chunk results in plan order, computed by worker processes."""
+        # "spawn" is the safe choice inside a threaded server and behaves the same on every OS.
+        pool = ProcessPoolExecutor(n_workers, mp_context=multiprocessing.get_context("spawn"))
+        finished = False
+        try:
+            futures = {pool.submit(_execute_chunk, self, blocks, n_examples): i for i, (_, blocks) in enumerate(plan)}
+            outputs: list = [None] * len(plan)
+            pending = set(futures)
+            while pending:
+                if control is not None:
+                    control.check()
+                done, pending = wait(pending, timeout=None if control is None else _POLL_SECONDS,
+                                     return_when=FIRST_COMPLETED)
+                for future in done:
+                    i = futures[future]
+                    outputs[i] = future.result()
+                    if control is not None:
+                        control.advance(sum(rows for _, _, rows in plan[i][1]), self.trials)
+            finished = True
+            return outputs
+        finally:
+            # When stopping early: drop the queued chunks and do not wait for the running ones.
+            pool.shutdown(wait=finished, cancel_futures=True)
+
     # ------------------------------------------------------------------ public API
-    def trial(self, index: int) -> TrialResult:
+    def trial(self, index: int, *, control: RunControl | None = None) -> TrialResult:
         """Regenerate trial ``index`` exactly as it occurred in ``run`` (no stored paths needed).
 
         Costs at most one logical block of sampling, independent of server settings.
@@ -160,8 +186,11 @@ class Experiment:
         if not 0 <= index < self.trials:
             raise ParameterError(f"trial index must be in [0, {self.trials - 1}]", [{"loc": ["index"], "message": "out of range"}])
         block, row = divmod(index, self.block_trials)
-        sub = self._draw(block, row + 1).select(row, row + 1)
-        return self._extract(sub, self._apply(sub), 0, 1, index)[0]
+        with active(control):
+            if control is not None:
+                control.check()
+            sub = self._draw(block, row + 1).select(row, row + 1)
+            return self._extract(sub, self._apply(sub), 0, 1, index)[0]
 
     def run_range(self, start: int, stop: int) -> np.ndarray:
         """Y for trials ``start <= i < stop``; identical to ``run().y[start:stop]``.
@@ -181,7 +210,13 @@ class Experiment:
             out[first + lo - start : first + hi - start] = self._apply(self._draw(block, hi).select(lo, hi))
         return out
 
-    def run(self, *, n_examples: int = 5, max_convergence_points: int = 300) -> ExperimentResult:
+    def run(self, *, n_examples: int = 5, max_convergence_points: int = 300,
+            control: RunControl | None = None) -> ExperimentResult:
+        """Run all trials.
+
+        With a ``control`` the run stops with ``DeadlineExceededError`` / ``ExperimentCancelledError``
+        (checked before each logical block and before the analysis) and returns nothing partial.
+        """
         started = time.perf_counter()
         y = np.empty(self.trials, dtype=np.float64)
         examples: list[TrialResult] = []
@@ -192,15 +227,15 @@ class Experiment:
             examples.extend(chunk_examples)
 
         n_workers = min(self.workers, len(plan))
-        if n_workers <= 1:
-            for first, blocks in plan:
-                consume(first, *_execute_chunk(self, blocks, n_examples))
-        else:
-            # "spawn" is the safe choice inside a threaded server and behaves the same on every OS.
-            with ProcessPoolExecutor(n_workers, mp_context=multiprocessing.get_context("spawn")) as pool:
-                outputs = pool.map(_execute_chunk, repeat(self), (blocks for _, blocks in plan), repeat(n_examples))
-                for (first, _), (y_chunk, chunk_examples) in zip(plan, outputs):
-                    consume(first, y_chunk, chunk_examples)
+        with active(control):
+            if n_workers <= 1:
+                for first, blocks in plan:
+                    consume(first, *_execute_chunk(self, blocks, n_examples, control))
+            else:
+                for (first, _), output in zip(plan, self._run_pool(plan, n_workers, n_examples, control)):
+                    consume(first, *output)
+            if control is not None:
+                control.check()
 
         kind = self.statistic.output_kind(self.generator.path_space())
         return ExperimentResult(
@@ -218,15 +253,23 @@ class Experiment:
         )
 
 
-def _execute_chunk(exp: Experiment, blocks: tuple[tuple[int, int, int], ...], n_examples: int):
-    """Run whole blocks. Module-level so a process pool can call it; pure in (exp, blocks)."""
+def _execute_chunk(exp: Experiment, blocks: tuple[tuple[int, int, int], ...], n_examples: int,
+                   control: RunControl | None = None):
+    """Run whole blocks. Module-level so a process pool can call it; pure in (exp, blocks).
+
+    ``control`` is only passed in-process: worker processes are stopped by their parent.
+    """
     parts: list[np.ndarray] = []
     examples: list[TrialResult] = []
     for block, first, rows in blocks:
+        if control is not None:
+            control.check()
         batch = exp._draw(block, rows)
         y_block = exp._apply(batch)
         parts.append(y_block)
         take = min(rows, n_examples - first)
         if take > 0:
             examples.extend(exp._extract(batch, y_block, 0, take, first))
+        if control is not None:
+            control.advance(rows, exp.trials)
     return np.concatenate(parts), examples
