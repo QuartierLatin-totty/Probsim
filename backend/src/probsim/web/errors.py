@@ -4,7 +4,7 @@ from __future__ import annotations
 from flask import Flask, jsonify
 from werkzeug.exceptions import HTTPException
 
-from ..core.errors import ProbSimError
+from ..core.errors import ProbSimError, ServerBusyError
 
 
 def _envelope(code: str, message: str, details=None):
@@ -16,7 +16,8 @@ def register_error_handlers(app: Flask) -> None:
     def _domain(exc: ProbSimError):
         if exc.http_status >= 500:
             app.logger.error("domain failure: %s", exc.message)
-        return jsonify({"error": exc.to_dict()}), exc.http_status
+        headers = {"Retry-After": str(exc.retry_after)} if isinstance(exc, ServerBusyError) else {}
+        return jsonify({"error": exc.to_dict()}), exc.http_status, headers
 
     @app.errorhandler(HTTPException)
     def _http(exc: HTTPException):

@@ -69,6 +69,17 @@ class ExperimentCancelledError(ProbSimError):
     http_status = 409
 
 
+class ServerBusyError(ProbSimError):
+    """The server cannot take this request now; unlike the other errors, retrying later will help."""
+
+    code = "server_busy"
+    http_status = 429
+
+    def __init__(self, message: str, *, retry_after: int):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 class ComputationError(ProbSimError):
     """A plugin misbehaved (wrong shape, non-finite output, ...). This is a server-side bug."""
 

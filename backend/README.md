@@ -54,6 +54,19 @@ depend on them. When adding a built-in distribution, statistic or generator, add
 Third-party plugins are estimated from `work_per_trial` with a generic coefficient, without the factor-2
 claim; the deadline protects against a wrong estimate.
 
+## Concurrent heavy runs
+
+Accepted experiments that run at the same time share the CPU and can all miss the deadline, so a run predicted
+to take longer than `Limits.heavy_seconds` (2 s) has to hold one of `Limits.heavy_slots` slots (default:
+CPUs − 1, at least 1). If none is free the request is answered at once with 429 `server_busy` and `Retry-After`;
+nothing is queued (a job queue is the next step, ADR 0003). Light runs, cached results, `validate` and `trace`
+need no slot. `heavy_seconds=None` switches the limit off.
+
+The slots live in a small SQLite file shared by the worker processes, by default in the temporary directory;
+set `PROBSIM_SLOTS_DB` to put it elsewhere (a local disk, not a network share). A slot of a killed process is
+freed when its lease (deadline + 15 s) expires. The limit counts only heavy runs: many light ones arriving
+together still share the CPU.
+
 ## Deadline and cancellation
 
 The service stops a run or trace after `Limits.deadline_seconds` (default 25 s, `None` = off) and returns
