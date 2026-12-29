@@ -11,7 +11,7 @@ Browser-based probability simulation: **Generator → sample path → Statistic 
     pip install -e ".[dev]"            # add ".[dev,fast]" for the compiled Markov kernel (Numba)
     PYTHONPATH=src python -m unittest discover -s tests -v     # or: pytest
     FLASK_APP=probsim.web:create_app flask run --port 5000      # dev
-    gunicorn -w 4 'wsgi:app'                                    # prod (install ".[prod,fast]", see below)
+    gunicorn 'wsgi:app'                                         # prod (install ".[prod,fast]", see below)
 
     cd ../frontend && npm install && npm run dev
 
@@ -28,7 +28,9 @@ An experiment predicted to take longer than 20 s (`Limits.max_seconds`) is rejec
 `{"error": {"code": "deadline_exceeded", ...}}`. Keep the deadline below the web server's request timeout.
 
 Runs predicted to take more than 2 s ("heavy") are limited to CPUs − 1 (at least 1) at a time across all worker
-processes; the others get HTTP 429 `server_busy` with a `Retry-After` header.
+processes; the others get HTTP 429 `server_busy` with a `Retry-After` header. CPUs means what the process may use
+(affinity and cgroup quota); `PROBSIM_HEAVY_SLOTS` overrides the number. Use more gunicorn workers than slots:
+`gunicorn 'wsgi:app'` from `backend/` does so (`gunicorn.conf.py`), an explicit `-w` overrides it.
 
 ## Layers (dependencies point downward only)
 
@@ -72,7 +74,7 @@ also reports a Wilson 95% interval for P(Y=1), which stays inside [0, 1] for rar
 
 ## Tests
 
-    backend:   221 tests (unittest/pytest) - statistics checked against exact formulas and SciPy;
+    backend:   236 tests (unittest/pytest) - statistics checked against exact formulas and SciPy;
                38 pin down bit-for-bit reproducibility (see docs/reproducibility.md);
                21 check every built-in distribution (moments, density, sampler fit) against SciPy;
                40 check all 11 theory rules against exact enumeration and Monte Carlo;
@@ -81,7 +83,7 @@ also reports a Wilson 95% interval for P(Y=1), which stays inside [0, 1] for rar
                (3 of them need Numba and are skipped without it);
                18 cover the deadline, cancellation and progress hooks;
                14 cover the run-time prediction and time-based admission;
-               12 cover the limit on concurrent heavy runs
+               27 cover the limit on concurrent heavy runs
 
     benchmarks: `python backend/benchmarks/bench.py` (see docs/benchmarks.md; design decision: docs/adr/0002-compute-architecture.md)
     frontend:  not run in a browser; components were bundled with esbuild and server-rendered
