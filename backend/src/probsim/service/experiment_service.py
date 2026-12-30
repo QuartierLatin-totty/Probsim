@@ -5,6 +5,7 @@ Flask route, a Celery/RQ worker, or a notebook.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -28,6 +29,7 @@ from ..core.plugin import Registry
 from ..core.results import ContinuousHistogram, ExperimentResult, TrialResult
 from ..core.rng_layout import RNG_LAYOUT, SUPPORTED_RNG_LAYOUTS
 from ..core.theory import TheoreticalLaw, TheoryRegistry
+from .slots import HeavySlots
 from .time_model import estimate_seconds
 
 MAX_SEED = 2**53 - 1  # largest integer JavaScript can represent exactly
@@ -52,6 +54,10 @@ class Limits:
     #: Seconds one run or trace may take before it is stopped (``None`` = no limit). Keep it below the
     #: web server's request timeout (gunicorn: 30 s) so the client gets a JSON error, not a dead worker.
     deadline_seconds: float | None = 25.0
+    #: A run predicted to take longer than this is "heavy" and must hold a slot (``None`` = no limit).
+    heavy_seconds: float | None = 2.0
+    #: How many heavy runs may execute at once, over all worker processes (``None`` = CPUs - 1, at least 1).
+    heavy_slots: int | None = None
 
     def to_dict(self) -> dict[str, int]:
         return {k: getattr(self, k) for k in ("max_trials", "max_path_length", "max_seconds", "max_examples")}
@@ -194,10 +200,11 @@ class _LRU:
 # -------------------------------------------------------------------------- service
 class ExperimentService:
     def __init__(self, generators: Registry, statistics: Registry, distributions: Registry,
-                 theory: TheoryRegistry, limits: Limits | None = None):
+                 theory: TheoryRegistry, limits: Limits | None = None, slots: HeavySlots | None = None):
         self.generators, self.statistics, self.distributions = generators, statistics, distributions
         self.theory = theory
         self.limits = limits or Limits()
+        self.slots = slots  # None (scripts, notebooks): no limit on concurrent runs
         self._cache = _LRU(self.limits.cache_entries)
 
     def catalog(self) -> dict[str, Any]:
@@ -253,6 +260,21 @@ class ExperimentService:
 
         control = RunControl(self.limits.deadline_seconds)
         exp = self.build(req, seed)
+        with self._heavy_slot(exp, req):
+            payload = self._compute(exp, req, seed, control)
+        self._cache.put(key, payload)
+        return payload
+
+    def _heavy_slot(self, exp: Experiment, req: ExperimentRequest):
+        """A slot for a heavy run (raises ``ServerBusyError`` if none is free), else a no-op."""
+        if self.slots is None or self.limits.heavy_seconds is None:
+            return contextlib.nullcontext()
+        predicted = self.predict_seconds(exp, req)
+        if predicted <= self.limits.heavy_seconds:
+            return contextlib.nullcontext()
+        return self.slots.hold(predicted)
+
+    def _compute(self, exp: Experiment, req: ExperimentRequest, seed: int, control: RunControl) -> dict[str, Any]:
         examples = min(req.examples, self.limits.max_examples)
         try:
             res = exp.run(n_examples=examples, control=control)
@@ -285,7 +307,6 @@ class ExperimentService:
                 "generator_version": exp.generator.version, "statistic_version": exp.statistic.version,
             },
         })
-        self._cache.put(key, payload)
         return payload
 
     def trace(self, req: ExperimentRequest) -> dict[str, Any]:

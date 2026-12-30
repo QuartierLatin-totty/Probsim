@@ -30,7 +30,7 @@ The environment variable `PROBSIM_KERNEL` selects one, once per process: `auto` 
 ## Run the server
 
     FLASK_APP=probsim.web:create_app FLASK_ENV=development flask run --port 5000   # dev
-    gunicorn -w 4 'wsgi:app'                                                        # prod (from backend/, src/ on PYTHONPATH)
+    gunicorn 'wsgi:app'                                                             # prod (from backend/, src/ on PYTHONPATH)
 
 ## Admission by predicted run time
 
@@ -53,6 +53,32 @@ NumPy kernel.
 depend on them. When adding a built-in distribution, statistic or generator, add it to the calibration.
 Third-party plugins are estimated from `work_per_trial` with a generic coefficient, without the factor-2
 claim; the deadline protects against a wrong estimate.
+
+## Concurrent heavy runs
+
+Accepted experiments that run at the same time share the CPU and can all miss the deadline, so a run predicted
+to take longer than `Limits.heavy_seconds` (2 s) has to hold a slot. If none is free the request is answered at
+once with 429 `server_busy` and `Retry-After`; nothing is queued (a job queue is the next step, ADR 0003).
+Light runs, cached results, `validate` and `trace` need no slot. `heavy_seconds=None` switches the limit off.
+
+**Number of slots**: `Limits.heavy_slots`, else `PROBSIM_HEAVY_SLOTS`, else CPUs − 1 (at least 1). "CPUs" is the
+smaller of the CPU affinity (`taskset`, cpuset) and the cgroup bandwidth quota (`docker --cpus`, Kubernetes CPU
+limits), rounded down. Check it in the environment that serves requests:
+
+    python -c "from probsim.service import slots as s; print(s.available_cpus(), s.configured_capacity())"
+
+Set `PROBSIM_HEAVY_SLOTS` lower where logical CPUs overstate the machine (hyper-threading, Windows job limits,
+several servers on one host); the default counts logical CPUs and has not been load-tested on a multi-core host.
+
+**Workers**: keep more gunicorn workers than slots, or heavy runs can occupy every worker and small requests
+wait for them. `gunicorn.conf.py` (loaded automatically from `backend/`) uses `max(4, slots + 2)` workers and
+warns if `-w` sets fewer than slots + 1.
+
+**State**: the slots are rows of a small SQLite file shared by the worker processes, by default in the temporary
+directory; set `PROBSIM_SLOTS_DB` to put it elsewhere (a local disk, not a network share; all workers must see the
+same file). A slot is released when the run ends in any way. If a process is killed, its slot is freed when the
+lease (deadline + 15 s = 40 s) expires; until then `Retry-After` can be too short. A third-party plugin that
+overruns the deadline by more than 15 s can lose its lease and let one extra run in.
 
 ## Deadline and cancellation
 
