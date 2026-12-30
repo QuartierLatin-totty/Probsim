@@ -80,6 +80,28 @@ same file). A slot is released when the run ends in any way. If a process is kil
 lease (deadline + 15 s = 40 s) expires; until then `Retry-After` can be too short. A third-party plugin that
 overruns the deadline by more than 15 s can lose its lease and let one extra run in.
 
+## Asynchronous jobs
+
+For experiments that should not keep a request open (the UI still uses `POST /api/v1/experiments`):
+
+| request | answer |
+|---|---|
+| `POST /api/v1/jobs` (same body as `/experiments`) | 202, the job, `Location` header. Invalid or over-budget requests fail as they do directly |
+| `GET /api/v1/jobs/<id>` | `status` (`queued`, `running`, `succeeded`, `failed`, `cancelled`), `progress`, `seed`, `error`, `expires` |
+| `GET /api/v1/jobs/<id>/result` | the same payload as `/experiments`; 409 `job_not_finished` / `cancelled`; a failed job answers with its error |
+| `DELETE /api/v1/jobs/<id>` | cancel: 200 if it was queued (or already finished, unchanged), 202 if running |
+
+Errors: 404 `job_not_found`, 410 `job_expired` (a finished job is readable for `Limits.job_ttl_seconds`, 1 h),
+429 `server_busy` when `Limits.max_queued_jobs` (20) are waiting.
+
+Jobs are computed by separate processes (`python -m probsim.service.job_runner`) that the web app starts on
+demand, at most one per heavy-run slot; each job holds a slot while it runs, under the same time budget and
+deadline as a direct run. No extra service has to be started. The job table is a SQLite file
+(`PROBSIM_JOBS_DB`, default in the temporary directory; a local disk, shared by all workers of one host).
+Runner output goes to the server's log. A runner that is killed leaves its job `failed` (`job_interrupted`)
+after 40 s; jobs are not re-run automatically. Runners finish the queue even if the web server stops.
+There is no authentication: whoever knows a job id can read and cancel that job.
+
 ## Deadline and cancellation
 
 The service stops a run or trace after `Limits.deadline_seconds` (default 25 s, `None` = off) and returns
