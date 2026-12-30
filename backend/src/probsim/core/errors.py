@@ -80,6 +80,21 @@ class ServerBusyError(ProbSimError):
         self.retry_after = retry_after
 
 
+class JobNotFoundError(ProbSimError):
+    code = "job_not_found"
+    http_status = 404
+
+
+class JobExpiredError(ProbSimError):
+    code = "job_expired"
+    http_status = 410
+
+
+class JobNotFinishedError(ProbSimError):
+    code = "job_not_finished"
+    http_status = 409
+
+
 class ComputationError(ProbSimError):
     """A plugin misbehaved (wrong shape, non-finite output, ...). This is a server-side bug."""
 

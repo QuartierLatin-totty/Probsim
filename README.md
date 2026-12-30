@@ -74,7 +74,7 @@ also reports a Wilson 95% interval for P(Y=1), which stays inside [0, 1] for rar
 
 ## Tests
 
-    backend:   236 tests (unittest/pytest) - statistics checked against exact formulas and SciPy;
+    backend:   253 tests (unittest/pytest) - statistics checked against exact formulas and SciPy;
                38 pin down bit-for-bit reproducibility (see docs/reproducibility.md);
                21 check every built-in distribution (moments, density, sampler fit) against SciPy;
                40 check all 11 theory rules against exact enumeration and Monte Carlo;
@@ -83,7 +83,8 @@ also reports a Wilson 95% interval for P(Y=1), which stays inside [0, 1] for rar
                (3 of them need Numba and are skipped without it);
                18 cover the deadline, cancellation and progress hooks;
                14 cover the run-time prediction and time-based admission;
-               27 cover the limit on concurrent heavy runs
+               27 cover the limit on concurrent heavy runs;
+               17 are contract tests of the job API
 
     benchmarks: `python backend/benchmarks/bench.py` (see docs/benchmarks.md; design decision: docs/adr/0002-compute-architecture.md)
     frontend:  not run in a browser; components were bundled with esbuild and server-rendered

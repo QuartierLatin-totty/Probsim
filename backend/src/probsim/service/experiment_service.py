@@ -58,6 +58,9 @@ class Limits:
     heavy_seconds: float | None = 2.0
     #: How many heavy runs may execute at once, over all worker processes (``None`` = CPUs - 1, at least 1).
     heavy_slots: int | None = None
+    #: Asynchronous jobs: how long a finished one stays readable, and how many may wait.
+    job_ttl_seconds: float = 3600.0
+    max_queued_jobs: int = 20
 
     def to_dict(self) -> dict[str, int]:
         return {k: getattr(self, k) for k in ("max_trials", "max_path_length", "max_seconds", "max_examples")}
@@ -264,6 +267,10 @@ class ExperimentService:
             payload = self._compute(exp, req, seed, control)
         self._cache.put(key, payload)
         return payload
+
+    def compute(self, req: ExperimentRequest, seed: int, control: RunControl) -> dict[str, Any]:
+        """Run without cache or slot (the job runner holds its own slot)."""
+        return self._compute(self.build(req, seed), req, seed, control)
 
     def _heavy_slot(self, exp: Experiment, req: ExperimentRequest):
         """A slot for a heavy run (raises ``ServerBusyError`` if none is free), else a no-op."""
