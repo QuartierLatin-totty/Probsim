@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
 import ConvergenceChart from "./components/ConvergenceChart.jsx";
 import HistogramChart from "./components/HistogramChart.jsx";
+import JobProgress from "./components/JobProgress.jsx";
 import PathsChart from "./components/PathsChart.jsx";
 import PluginSelector from "./components/PluginSelector.jsx";
 import SummaryTable from "./components/SummaryTable.jsx";
 import { useCatalog } from "./hooks/useCatalog.jsx";
 import { useExperiment, usePreflight } from "./hooks/useExperiment.js";
 import { fmtInt } from "./lib/format.js";
+import { savedJob } from "./lib/jobs.js";
 import { initialRef } from "./lib/schema.js";
 
 export default function App() {
@@ -17,11 +19,23 @@ export default function App() {
 }
 
 function Lab({ catalog }) {
-  const [generator, setGenerator] = useState(() => initialRef(catalog.generators[0]));
-  const [statistic, setStatistic] = useState(() => initialRef(catalog.statistics.find((s) => s.id === "mean") ?? catalog.statistics[0]));
-  const [n, setN] = useState(30);
-  const [trials, setTrials] = useState(10000);
-  const [seed, setSeed] = useState("");
+  // After a reload, show the settings of the job that is being picked up again.
+  // Saved parameters are completed with the current defaults: the plugin may have changed since.
+  const [saved] = useState(() => {
+    const spec = savedJob.load()?.spec;
+    if (!spec) return null;
+    const restore = (entries, ref) => {
+      const entry = entries.find((e) => e.id === ref?.id);
+      return entry ? initialRef(entry, ref) : undefined;
+    };
+    return { ...spec, generator: restore(catalog.generators, spec.generator), statistic: restore(catalog.statistics, spec.statistic) };
+  });
+  const [generator, setGenerator] = useState(() => saved?.generator ?? initialRef(catalog.generators[0]));
+  const [statistic, setStatistic] = useState(() => saved?.statistic
+    ?? initialRef(catalog.statistics.find((s) => s.id === "mean") ?? catalog.statistics[0]));
+  const [n, setN] = useState(saved?.n ?? 30);
+  const [trials, setTrials] = useState(saved?.trials ?? 10000);
+  const [seed, setSeed] = useState(saved?.seed ?? "");
 
   const spec = useMemo(
     () => ({ generator, statistic, n: Number(n), trials: Number(trials), seed: seed === "" ? undefined : Number(seed) }),
@@ -72,6 +86,8 @@ function Lab({ catalog }) {
             <button className="run" disabled={!canRun} onClick={() => exp.run(spec)}>
               {exp.status === "running" ? "Running…" : "Run experiment"}
             </button>
+            {exp.job && <JobProgress job={exp.job} onCancel={exp.cancel} />}
+            {exp.status === "cancelled" && <p className="hint" role="status">Cancelled. No result was kept.</p>}
             <ErrorNote error={exp.error} />
           </section>
         </aside>

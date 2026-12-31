@@ -142,6 +142,17 @@ class NormalFlowTests(InlineBase):
         self.assertEqual(self.status(job_id)["status"], "succeeded")
 
 
+class UseJobHintTests(InlineBase):
+    def test_validate_says_which_experiments_to_run_as_jobs(self):
+        def use_job(**over):
+            return self.c.post("/api/v1/experiments/validate", json={**BODY, **over}).get_json()["use_job"]
+
+        self.assertFalse(use_job())
+        self.assertTrue(use_job(n=1000, trials=600_000))
+        self.service.limits = Limits(heavy_seconds=None)
+        self.assertFalse(use_job(n=1000, trials=600_000))
+
+
 class InvalidInputTests(InlineBase):
     def test_same_refusals_as_a_direct_run_and_nothing_is_queued(self):
         cases = [

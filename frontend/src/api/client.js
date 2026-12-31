@@ -41,6 +41,10 @@ export const api = {
   catalog: (signal) => request("/catalog", { signal }),
   validate: (spec, signal) => request("/experiments/validate", { method: "POST", body: spec, signal }),
   run: (spec, signal) => request("/experiments", { method: "POST", body: spec, signal }),
+  submitJob: (spec, signal) => request("/jobs", { method: "POST", body: spec, signal }),
+  job: (id, signal) => request(`/jobs/${id}`, { signal }),
+  jobResult: (id, signal) => request(`/jobs/${id}/result`, { signal }),
+  cancelJob: (id, signal) => request(`/jobs/${id}`, { method: "DELETE", signal }),
   trace: (spec, index, signal) =>
     request("/experiments/trace", { method: "POST", body: { ...spec, index }, signal }),
 };
