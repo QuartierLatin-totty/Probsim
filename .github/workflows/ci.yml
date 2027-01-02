@@ -119,5 +119,46 @@ jobs:
           node --version && npm --version
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
+      - name: Unit tests
+        run: npm test
+
       - name: Build
         run: npm run build
+
+  # P4-06: 実際の API と画面を Chromium で動かす（進捗・キャンセル・リロード後の復元）。
+  e2e:
+    name: e2e (browser)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install backend
+        run: pip install -e ./backend
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend and browser
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        working-directory: frontend
+        run: npm run e2e
+
+      - name: Upload traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: frontend/test-results/

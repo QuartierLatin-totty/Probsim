@@ -246,12 +246,15 @@ class ExperimentService:
     def validate(self, req: ExperimentRequest) -> dict[str, Any]:
         exp = self.build(req, 0)
         space = exp.generator.path_space()
+        predicted = self.predict_seconds(exp, req)
+        heavy = self.limits.heavy_seconds is not None and predicted > self.limits.heavy_seconds
         return to_jsonable({
             "ok": True,
             "path_space": space.to_dict(),
             "output": {"kind": exp.statistic.output_kind(space)},
             "has_theory": self.theory.lookup(exp.generator, exp.statistic, req.n) is not None,
-            "predicted_seconds": round(self.predict_seconds(exp, req), 3),
+            "predicted_seconds": round(predicted, 3),
+            "use_job": heavy,  # the UI runs heavy experiments as jobs (progress, cancel)
         })
 
     def run(self, req: ExperimentRequest) -> dict[str, Any]:

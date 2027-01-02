@@ -11,3 +11,5 @@ coverage.txt
 htmlcov/
 backend/benchmarks/results/
 *.local.json
+frontend/test-results/
+frontend/playwright-report/
